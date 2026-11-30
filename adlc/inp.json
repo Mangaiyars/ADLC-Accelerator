@@ -1,0 +1,101 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Order Status Lookup API",
+    "description": "Read-only API for retrieving customer order and shipment status for voice support.",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "https://your-api-endpoint.example.com"
+    }
+  ],
+  "paths": {
+    "/orders/{order_id}": {
+      "get": {
+        "operationId": "get_order_status",
+        "summary": "Retrieve order status by order ID",
+        "description": "Fetches current fulfillment status, shipping carrier, estimated delivery date, and any delay reason for a given order number.",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "description": "The numeric order identifier spoken by the caller (e.g., 4829).",
+            "schema": {
+              "type": "string",
+              "example": "4829"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Order found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderStatus"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Order ID not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "example": "Order not found"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "OrderStatus": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string"
+          },
+          "customer_name": {
+            "type": "string"
+          },
+          "items_summary": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["Processing", "Shipped", "Out for Delivery", "Delivered", "Delayed"]
+          },
+          "carrier": {
+            "type": "string",
+            "nullable": true
+          },
+          "tracking_number": {
+            "type": "string",
+            "nullable": true
+          },
+          "estimated_delivery": {
+            "type": "string",
+            "format": "date"
+          },
+          "delay_reason": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": ["order_id", "customer_name", "status", "estimated_delivery"]
+      }
+    }
+  }
+}

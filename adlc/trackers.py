@@ -1,0 +1,272 @@
+"""Work-item adapters. One interface, many trackers.
+
+Each adapter builds an HTTP request (`build`) and, unless dry_run, sends it (`send`).
+Dry-run is the default so the accelerator is safe to demo without credentials.
+Add Linear / ServiceNow / ClickUp / monday.com by subclassing `Tracker`.
+"""
+from __future__ import annotations
+
+import base64
+import html
+import json
+import os
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+@dataclass
+class Request:
+    method: str
+    url: str
+    headers: dict
+    body: dict | list | None = None
+
+    def redacted(self) -> dict:
+        h = {k: ("***" if k.lower() == "authorization" else v) for k, v in self.headers.items()}
+        return {"method": self.method, "url": self.url, "headers": h, "body": self.body}
+
+
+@dataclass
+class WorkItem:
+    kind: str  # epic | story | task
+    title: str
+    description: str = ""
+    parent_ref: str | None = None
+    labels: list[str] = field(default_factory=list)
+    acceptance: list[str] = field(default_factory=list)
+
+
+class Tracker:
+    name = "base"
+
+    def __init__(self, dry_run: bool = True):
+        self.dry_run = dry_run
+        self.requests: list[Request] = []
+        self._n = 0
+
+    def build(self, item: WorkItem) -> Request:
+        raise NotImplementedError
+
+    def ref_from(self, response: dict) -> str:
+        raise NotImplementedError
+
+    @staticmethod
+    def text(item: WorkItem) -> str:
+        """Description plus acceptance criteria, for trackers without a dedicated field."""
+        if not item.acceptance:
+            return item.description
+        ac = "\n".join(f"- {a}" for a in item.acceptance)
+        return f"{item.description}\n\nAcceptance criteria:\n{ac}".strip()
+
+    def create(self, item: WorkItem) -> str:
+        req = self.build(item)
+        self.requests.append(req)
+        self._n += 1
+        if self.dry_run:
+            return f"{self.name.upper()}-DRY-{self._n}"
+        data = json.dumps(req.body).encode() if req.body is not None else None
+        r = urllib.request.Request(req.url, data=data, headers=req.headers, method=req.method)
+        try:
+            with urllib.request.urlopen(r, timeout=60) as resp:
+                return self.ref_from(json.load(resp))
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace")[:600]
+            raise RuntimeError(f"{self.name} API {e.code} creating '{item.title}': {detail}") from e
+
+
+def _env(name: str, default: str) -> str:
+    return os.getenv(name, default)
+
+
+class LocalTracker(Tracker):
+    """Writes work items to a JSONL file. Default for offline demos."""
+
+    name = "local"
+
+    def __init__(self, path: str | Path, dry_run: bool = False):
+        super().__init__(dry_run=False)
+        self.path = Path(path)
+
+    def build(self, item):  # not HTTP
+        return Request("LOCAL", str(self.path), {}, item.__dict__)
+
+    def create(self, item):
+        self._n += 1
+        ref = f"LOCAL-{self._n}"
+        self.requests.append(self.build(item))
+        with self.path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"ref": ref, **item.__dict__}) + "\n")
+        return ref
+
+
+class AzureDevOps(Tracker):
+    """Azure DevOps Boards (REST API 7.1).
+
+    Env: ADLC_ADO_ORG, ADLC_ADO_PROJECT, ADLC_ADO_PAT (scope: Work Items read & write)
+    Optional: ADLC_ADO_PROCESS=agile|scrum|basic|cmmi (default agile),
+              ADLC_ADO_EPIC_TYPE (default Epic; use Feature if your backlog levels require it),
+              ADLC_ADO_AREA, ADLC_ADO_ITERATION (e.g. "MyProject\\Team A", "MyProject\\Sprint 1").
+    """
+
+    name = "ado"
+    # process template -> (epic type is configurable, story type, has AcceptanceCriteria field)
+    PROCESS = {
+        "agile": ("User Story", True),
+        "scrum": ("Product Backlog Item", True),
+        "cmmi": ("Requirement", True),
+        "basic": ("Issue", False),
+    }
+
+    def _types(self):
+        proc = _env("ADLC_ADO_PROCESS", "agile").lower()
+        if proc not in self.PROCESS:
+            raise ValueError(f"ADLC_ADO_PROCESS must be one of {sorted(self.PROCESS)}")
+        story, has_ac = self.PROCESS[proc]
+        return {"epic": _env("ADLC_ADO_EPIC_TYPE", "Epic"), "story": story, "task": "Task"}, has_ac
+
+    @staticmethod
+    def _html(s: str) -> str:
+        return html.escape(s).replace("\n", "<br>")
+
+    def build(self, item):
+        org, proj = _env("ADLC_ADO_ORG", "ORG"), _env("ADLC_ADO_PROJECT", "PROJECT")
+        pat = base64.b64encode(f":{_env('ADLC_ADO_PAT', 'PAT')}".encode()).decode()
+        types, has_ac = self._types()
+        desc = item.description
+        if item.acceptance and not (item.kind == "story" and has_ac):
+            desc = self.text(item)  # no dedicated field (e.g. Basic process): fold into description
+        ops = [
+            {"op": "add", "path": "/fields/System.Title", "value": item.title[:255]},
+            {"op": "add", "path": "/fields/System.Description", "value": self._html(desc)},
+        ]
+        if item.acceptance and item.kind == "story" and has_ac:
+            ac = "<ul>" + "".join(f"<li>{html.escape(a)}</li>" for a in item.acceptance) + "</ul>"
+            ops.append({"op": "add", "path": "/fields/Microsoft.VSTS.Common.AcceptanceCriteria", "value": ac})
+        if item.labels:
+            ops.append({"op": "add", "path": "/fields/System.Tags", "value": "; ".join(item.labels)})
+        if _env("ADLC_ADO_AREA", ""):
+            ops.append({"op": "add", "path": "/fields/System.AreaPath", "value": _env("ADLC_ADO_AREA", "")})
+        if _env("ADLC_ADO_ITERATION", "") and item.kind != "epic":
+            ops.append({"op": "add", "path": "/fields/System.IterationPath", "value": _env("ADLC_ADO_ITERATION", "")})
+        if item.parent_ref:
+            ops.append(
+                {
+                    "op": "add",
+                    "path": "/relations/-",
+                    "value": {
+                        "rel": "System.LinkTypes.Hierarchy-Reverse",
+                        "url": f"https://dev.azure.com/{org}/_apis/wit/workItems/{item.parent_ref}",
+                    },
+                }
+            )
+        wit = urllib.parse.quote(types[item.kind])
+        return Request(
+            "POST",
+            f"https://dev.azure.com/{org}/{urllib.parse.quote(proj)}/_apis/wit/workitems/${wit}?api-version=7.1",
+            {"Content-Type": "application/json-patch+json", "Authorization": f"Basic {pat}"},
+            ops,
+        )
+
+    def ref_from(self, response):
+        return str(response["id"])
+
+    def check(self) -> str:
+        """Verify org/project/PAT with a read-only call. Returns a human-readable result."""
+        org, proj = _env("ADLC_ADO_ORG", ""), _env("ADLC_ADO_PROJECT", "")
+        if not (org and proj and _env("ADLC_ADO_PAT", "")):
+            return "Missing ADLC_ADO_ORG / ADLC_ADO_PROJECT / ADLC_ADO_PAT"
+        pat = base64.b64encode(f":{_env('ADLC_ADO_PAT', '')}".encode()).decode()
+        url = f"https://dev.azure.com/{org}/_apis/projects/{urllib.parse.quote(proj)}?api-version=7.1"
+        req = urllib.request.Request(url, headers={"Authorization": f"Basic {pat}"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                d = json.load(r)
+            return f"OK: project '{d['name']}' reachable (process template is set in project settings; ADLC_ADO_PROCESS={_env('ADLC_ADO_PROCESS', 'agile')})"
+        except urllib.error.HTTPError as e:
+            hint = {401: "PAT invalid/expired or wrong org", 403: "PAT lacks scope (needs Work Items: Read & write)",
+                    404: "organization or project name not found"}.get(e.code, "")
+            return f"FAILED {e.code}: {hint}"
+        except urllib.error.URLError as e:
+            return f"FAILED: cannot reach dev.azure.com ({e.reason})"
+
+
+class Jira(Tracker):
+    name = "jira"
+    TYPES = {"epic": "Epic", "story": "Story", "task": "Sub-task"}
+
+    def build(self, item):
+        base = _env("JIRA_BASE_URL", "https://example.atlassian.net")
+        tok = base64.b64encode(f"{_env('JIRA_EMAIL', 'me@example.com')}:{_env('JIRA_TOKEN', 'TOKEN')}".encode()).decode()
+        fields = {
+            "project": {"key": _env("JIRA_PROJECT", "PROJ")},
+            "summary": item.title,
+            "issuetype": {"name": self.TYPES[item.kind]},
+            "description": {
+                "type": "doc",
+                "version": 1,
+                "content": [{"type": "paragraph", "content": [{"type": "text", "text": self.text(item) or item.title}]}],
+            },
+            "labels": item.labels,
+        }
+        if item.parent_ref:
+            fields["parent"] = {"key": item.parent_ref}
+        return Request(
+            "POST",
+            f"{base}/rest/api/3/issue",
+            {"Content-Type": "application/json", "Authorization": f"Basic {tok}"},
+            {"fields": fields},
+        )
+
+    def ref_from(self, response):
+        return response["key"]
+
+
+class Asana(Tracker):
+    name = "asana"
+
+    def build(self, item):
+        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {_env('ASANA_TOKEN', 'TOKEN')}"}
+        notes = f"[{item.kind}] {self.text(item)}"
+        data = {"name": item.title, "notes": notes}
+        if item.parent_ref:  # subtask
+            return Request(
+                "POST", f"https://app.asana.com/api/1.0/tasks/{item.parent_ref}/subtasks", headers, {"data": data}
+            )
+        data["projects"] = [_env("ASANA_PROJECT_GID", "PROJECT_GID")]
+        return Request("POST", "https://app.asana.com/api/1.0/tasks", headers, {"data": data})
+
+    def ref_from(self, response):
+        return response["data"]["gid"]
+
+
+class GitHubIssues(Tracker):
+    name = "github"
+
+    def build(self, item):
+        repo = _env("GITHUB_REPO", "owner/repo")
+        body = self.text(item) + (f"\n\nPart of #{item.parent_ref}" if item.parent_ref else "")
+        return Request(
+            "POST",
+            f"https://api.github.com/repos/{repo}/issues",
+            {
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {_env('GITHUB_TOKEN', 'TOKEN')}",
+                "Content-Type": "application/json",
+            },
+            {"title": f"[{item.kind}] {item.title}", "body": body, "labels": item.labels + [item.kind]},
+        )
+
+    def ref_from(self, response):
+        return str(response["number"])
+
+
+def get_tracker(name: str, out_dir: str | Path, live: bool = False) -> Tracker:
+    if name == "local":
+        return LocalTracker(Path(out_dir) / "workitems.jsonl")
+    cls = {"ado": AzureDevOps, "jira": Jira, "asana": Asana, "github": GitHubIssues}.get(name)
+    if not cls:
+        raise ValueError(f"Unknown tracker: {name}")
+    return cls(dry_run=not live)

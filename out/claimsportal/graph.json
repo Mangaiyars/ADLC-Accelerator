@@ -1,0 +1,84 @@
+{
+  "nodes": [
+    {
+      "id": "REQ-1",
+      "type": "requirement",
+      "title": "..."
+    },
+    {
+      "id": "US-1",
+      "type": "story",
+      "title": "..."
+    },
+    {
+      "id": "DESIGN",
+      "type": "design",
+      "title": "Design"
+    },
+    {
+      "id": "T-1",
+      "type": "task",
+      "title": "Implement: ...",
+      "ref": "ADO-DRY-3"
+    },
+    {
+      "id": "T-2",
+      "type": "task",
+      "title": "Write tests for: ...",
+      "ref": "ADO-DRY-4"
+    },
+    {
+      "id": "T-3",
+      "type": "task",
+      "title": "Review: ...",
+      "ref": "ADO-DRY-5"
+    },
+    {
+      "id": "CODE:us_1",
+      "type": "code",
+      "path": "src/claimsportal/us_1.py"
+    },
+    {
+      "id": "TEST:us_1",
+      "type": "test",
+      "path": "tests/test_us_1.py"
+    }
+  ],
+  "edges": [
+    [
+      "REQ-1",
+      "refined_into",
+      "US-1"
+    ],
+    [
+      "REQ-1",
+      "covered_by",
+      "DESIGN"
+    ],
+    [
+      "US-1",
+      "decomposed_into",
+      "T-1"
+    ],
+    [
+      "US-1",
+      "decomposed_into",
+      "T-2"
+    ],
+    [
+      "US-1",
+      "decomposed_into",
+      "T-3"
+    ],
+    [
+      "US-1",
+      "realized_by",
+      "CODE:us_1"
+    ],
+    [
+      "US-1",
+      "verified_by",
+      "TEST:us_1"
+    ]
+  ]
+}

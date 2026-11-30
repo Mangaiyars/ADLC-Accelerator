@@ -1,0 +1,392 @@
+{
+  "tracker": "ado",
+  "dry_run": false,
+  "refs": {
+    "EP-1": "15",
+    "US-1": "16",
+    "US-2": "17",
+    "US-3": "18",
+    "T-1": "19",
+    "T-2": "20",
+    "T-3": "21",
+    "T-4": "22",
+    "T-5": "23",
+    "T-6": "24",
+    "T-7": "25",
+    "T-8": "26",
+    "T-9": "27"
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "url": "https://dev.azure.com/mangaiyars/ClaimsPortal/_apis/wit/workitems/$Epic?api-version=7.1",
+      "headers": {
+        "Content-Type": "application/json-patch+json",
+        "Authorization": "***"
+      },
+      "body": [
+        {
+          "op": "add",
+          "path": "/fields/System.Title",
+          "value": "Claims Registration and Management Portal"
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Description",
+          "value": "Enable customers to register claims, track their status and progress, and upload supporting documents through a unified online portal."
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "url": "https://dev.azure.com/mangaiyars/ClaimsPortal/_apis/wit/workitems/$Issue?api-version=7.1",
+      "headers": {
+        "Content-Type": "application/json-patch+json",
+        "Authorization": "***"
+      },
+      "body": [
+        {
+          "op": "add",
+          "path": "/fields/System.Title",
+          "value": "US-1: Register a new claim through the portal"
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Description",
+          "value": "As a customer, I want to register a new claim through the portal so that I can initiate the claim process for my issue.<br><br>Traces to REQ-1<br><br>Acceptance criteria:<br>- Given I am logged into the portal when I navigate to the claim registration section and provide the required information then my new claim is registered and I receive confirmation of the submission"
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Tags",
+          "value": "REQ-1"
+        },
+        {
+          "op": "add",
+          "path": "/relations/-",
+          "value": {
+            "rel": "System.LinkTypes.Hierarchy-Reverse",
+            "url": "https://dev.azure.com/mangaiyars/_apis/wit/workItems/15"
+          }
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "url": "https://dev.azure.com/mangaiyars/ClaimsPortal/_apis/wit/workitems/$Issue?api-version=7.1",
+      "headers": {
+        "Content-Type": "application/json-patch+json",
+        "Authorization": "***"
+      },
+      "body": [
+        {
+          "op": "add",
+          "path": "/fields/System.Title",
+          "value": "US-2: View the status and progress of submitted claims"
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Description",
+          "value": "As a customer, I want to view the status and progress of claims I have submitted so that I can track how my claims are being handled.<br><br>Traces to REQ-2<br><br>Acceptance criteria:<br>- Given I am logged into the portal and have submitted at least one claim when I access the claims status page then I see the current status and progress updates for each of my submitted claims"
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Tags",
+          "value": "REQ-2"
+        },
+        {
+          "op": "add",
+          "path": "/relations/-",
+          "value": {
+            "rel": "System.LinkTypes.Hierarchy-Reverse",
+            "url": "https://dev.azure.com/mangaiyars/_apis/wit/workItems/15"
+          }
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "url": "https://dev.azure.com/mangaiyars/ClaimsPortal/_apis/wit/workitems/$Issue?api-version=7.1",
+      "headers": {
+        "Content-Type": "application/json-patch+json",
+        "Authorization": "***"
+      },
+      "body": [
+        {
+          "op": "add",
+          "path": "/fields/System.Title",
+          "value": "US-3: Upload documents related to a claim"
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Description",
+          "value": "As a customer, I want to upload documents related to my claim through the portal so that I can provide the necessary supporting information for claim processing.<br><br>Traces to REQ-3<br><br>Acceptance criteria:<br>- Given I am logged into the portal and have a claim in progress when I access the document upload section for that claim and upload a file then the document is successfully attached to my claim and I receive confirmation of the upload"
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Tags",
+          "value": "REQ-3"
+        },
+        {
+          "op": "add",
+          "path": "/relations/-",
+          "value": {
+            "rel": "System.LinkTypes.Hierarchy-Reverse",
+            "url": "https://dev.azure.com/mangaiyars/_apis/wit/workItems/15"
+          }
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "url": "https://dev.azure.com/mangaiyars/ClaimsPortal/_apis/wit/workitems/$Task?api-version=7.1",
+      "headers": {
+        "Content-Type": "application/json-patch+json",
+        "Authorization": "***"
+      },
+      "body": [
+        {
+          "op": "add",
+          "path": "/fields/System.Title",
+          "value": "Implement claim registration flow in portal"
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Description",
+          "value": ""
+        },
+        {
+          "op": "add",
+          "path": "/relations/-",
+          "value": {
+            "rel": "System.LinkTypes.Hierarchy-Reverse",
+            "url": "https://dev.azure.com/mangaiyars/_apis/wit/workItems/16"
+          }
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "url": "https://dev.azure.com/mangaiyars/ClaimsPortal/_apis/wit/workitems/$Task?api-version=7.1",
+      "headers": {
+        "Content-Type": "application/json-patch+json",
+        "Authorization": "***"
+      },
+      "body": [
+        {
+          "op": "add",
+          "path": "/fields/System.Title",
+          "value": "Test claim registration functionality"
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Description",
+          "value": ""
+        },
+        {
+          "op": "add",
+          "path": "/relations/-",
+          "value": {
+            "rel": "System.LinkTypes.Hierarchy-Reverse",
+            "url": "https://dev.azure.com/mangaiyars/_apis/wit/workItems/16"
+          }
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "url": "https://dev.azure.com/mangaiyars/ClaimsPortal/_apis/wit/workitems/$Task?api-version=7.1",
+      "headers": {
+        "Content-Type": "application/json-patch+json",
+        "Authorization": "***"
+      },
+      "body": [
+        {
+          "op": "add",
+          "path": "/fields/System.Title",
+          "value": "Review claim registration implementation"
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Description",
+          "value": ""
+        },
+        {
+          "op": "add",
+          "path": "/relations/-",
+          "value": {
+            "rel": "System.LinkTypes.Hierarchy-Reverse",
+            "url": "https://dev.azure.com/mangaiyars/_apis/wit/workItems/16"
+          }
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "url": "https://dev.azure.com/mangaiyars/ClaimsPortal/_apis/wit/workitems/$Task?api-version=7.1",
+      "headers": {
+        "Content-Type": "application/json-patch+json",
+        "Authorization": "***"
+      },
+      "body": [
+        {
+          "op": "add",
+          "path": "/fields/System.Title",
+          "value": "Implement claim status and progress display"
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Description",
+          "value": ""
+        },
+        {
+          "op": "add",
+          "path": "/relations/-",
+          "value": {
+            "rel": "System.LinkTypes.Hierarchy-Reverse",
+            "url": "https://dev.azure.com/mangaiyars/_apis/wit/workItems/17"
+          }
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "url": "https://dev.azure.com/mangaiyars/ClaimsPortal/_apis/wit/workitems/$Task?api-version=7.1",
+      "headers": {
+        "Content-Type": "application/json-patch+json",
+        "Authorization": "***"
+      },
+      "body": [
+        {
+          "op": "add",
+          "path": "/fields/System.Title",
+          "value": "Test claim status and progress view"
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Description",
+          "value": ""
+        },
+        {
+          "op": "add",
+          "path": "/relations/-",
+          "value": {
+            "rel": "System.LinkTypes.Hierarchy-Reverse",
+            "url": "https://dev.azure.com/mangaiyars/_apis/wit/workItems/17"
+          }
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "url": "https://dev.azure.com/mangaiyars/ClaimsPortal/_apis/wit/workitems/$Task?api-version=7.1",
+      "headers": {
+        "Content-Type": "application/json-patch+json",
+        "Authorization": "***"
+      },
+      "body": [
+        {
+          "op": "add",
+          "path": "/fields/System.Title",
+          "value": "Review claim status and progress implementation"
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Description",
+          "value": ""
+        },
+        {
+          "op": "add",
+          "path": "/relations/-",
+          "value": {
+            "rel": "System.LinkTypes.Hierarchy-Reverse",
+            "url": "https://dev.azure.com/mangaiyars/_apis/wit/workItems/17"
+          }
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "url": "https://dev.azure.com/mangaiyars/ClaimsPortal/_apis/wit/workitems/$Task?api-version=7.1",
+      "headers": {
+        "Content-Type": "application/json-patch+json",
+        "Authorization": "***"
+      },
+      "body": [
+        {
+          "op": "add",
+          "path": "/fields/System.Title",
+          "value": "Implement document upload feature for claims"
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Description",
+          "value": ""
+        },
+        {
+          "op": "add",
+          "path": "/relations/-",
+          "value": {
+            "rel": "System.LinkTypes.Hierarchy-Reverse",
+            "url": "https://dev.azure.com/mangaiyars/_apis/wit/workItems/18"
+          }
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "url": "https://dev.azure.com/mangaiyars/ClaimsPortal/_apis/wit/workitems/$Task?api-version=7.1",
+      "headers": {
+        "Content-Type": "application/json-patch+json",
+        "Authorization": "***"
+      },
+      "body": [
+        {
+          "op": "add",
+          "path": "/fields/System.Title",
+          "value": "Test document upload functionality"
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Description",
+          "value": ""
+        },
+        {
+          "op": "add",
+          "path": "/relations/-",
+          "value": {
+            "rel": "System.LinkTypes.Hierarchy-Reverse",
+            "url": "https://dev.azure.com/mangaiyars/_apis/wit/workItems/18"
+          }
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "url": "https://dev.azure.com/mangaiyars/ClaimsPortal/_apis/wit/workitems/$Task?api-version=7.1",
+      "headers": {
+        "Content-Type": "application/json-patch+json",
+        "Authorization": "***"
+      },
+      "body": [
+        {
+          "op": "add",
+          "path": "/fields/System.Title",
+          "value": "Review document upload implementation"
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Description",
+          "value": ""
+        },
+        {
+          "op": "add",
+          "path": "/relations/-",
+          "value": {
+            "rel": "System.LinkTypes.Hierarchy-Reverse",
+            "url": "https://dev.azure.com/mangaiyars/_apis/wit/workItems/18"
+          }
+        }
+      ]
+    }
+  ]
+}

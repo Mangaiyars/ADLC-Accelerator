@@ -1,0 +1,84 @@
+{"ts": "2026-11-27T20:17:18", "event": "start", "name": "Claims Portal", "intent": "..."}
+{"ts": "2026-11-27T20:17:18", "event": "agent_call", "stage": "requirements", "role": "analyst", "llm": "mock", "attempt": 0}
+{"ts": "2026-11-27T20:17:29", "event": "gate", "stage": "requirements", "decision": "approved"}
+{"ts": "2026-11-27T20:17:29", "event": "agent_call", "stage": "stories", "role": "pm", "llm": "mock", "attempt": 0}
+{"ts": "2026-11-27T20:17:39", "event": "gate", "stage": "stories", "decision": "approved"}
+{"ts": "2026-11-27T20:17:39", "event": "agent_call", "stage": "design", "role": "architect", "llm": "mock", "attempt": 0}
+{"ts": "2026-11-27T20:18:04", "event": "gate", "stage": "design", "decision": "approved"}
+{"ts": "2026-11-27T20:18:04", "event": "rag", "query": "... ...", "hits": []}
+{"ts": "2026-11-27T20:18:04", "event": "agent_call", "stage": "work-items", "role": "scrum_master", "llm": "mock", "attempt": 0}
+{"ts": "2026-11-27T20:18:12", "event": "gate", "stage": "work-items", "decision": "approved"}
+{"ts": "2026-11-27T20:18:12", "event": "agent_call", "stage": "construction", "role": "developer", "story": "US-1"}
+{"ts": "2026-11-27T20:18:12", "event": "agent_call", "stage": "construction", "role": "qa", "story": "US-1"}
+{"ts": "2026-11-27T20:18:20", "event": "gate", "stage": "construction", "decision": "approved"}
+{"ts": "2026-11-27T20:18:20", "event": "verify", "passed": false}
+{"ts": "2026-11-27T20:20:03", "event": "start", "name": "Claims Portal", "intent": "..."}
+{"ts": "2026-11-27T20:20:03", "event": "agent_call", "stage": "requirements", "role": "analyst", "llm": "mock", "attempt": 0}
+{"ts": "2026-11-27T20:20:09", "event": "gate", "stage": "requirements", "decision": "approved"}
+{"ts": "2026-11-27T20:20:09", "event": "agent_call", "stage": "stories", "role": "pm", "llm": "mock", "attempt": 0}
+{"ts": "2026-11-27T20:20:12", "event": "gate", "stage": "stories", "decision": "approved"}
+{"ts": "2026-11-27T20:20:12", "event": "agent_call", "stage": "design", "role": "architect", "llm": "mock", "attempt": 0}
+{"ts": "2026-11-27T20:20:17", "event": "gate", "stage": "design", "decision": "approved"}
+{"ts": "2026-11-27T20:20:17", "event": "rag", "query": "... ...", "hits": []}
+{"ts": "2026-11-27T20:20:17", "event": "agent_call", "stage": "work-items", "role": "scrum_master", "llm": "mock", "attempt": 0}
+{"ts": "2026-11-27T20:20:22", "event": "gate", "stage": "work-items", "decision": "approved"}
+{"ts": "2026-11-27T20:20:22", "event": "agent_call", "stage": "construction", "role": "developer", "story": "US-1"}
+{"ts": "2026-11-27T20:20:22", "event": "agent_call", "stage": "construction", "role": "qa", "story": "US-1"}
+{"ts": "2026-11-27T20:20:28", "event": "gate", "stage": "construction", "decision": "approved"}
+{"ts": "2026-11-27T20:20:28", "event": "verify", "passed": false}
+{"ts": "2026-11-27T20:30:25", "event": "start", "name": "Claims Portal", "intent": "A claims portal where customers can register, track claims and upload documents"}
+{"ts": "2026-11-27T20:30:29", "event": "agent_call", "stage": "requirements", "role": "analyst", "llm": "openai", "attempt": 0}
+{"ts": "2026-11-27T20:30:39", "event": "gate", "stage": "requirements", "decision": "approved"}
+{"ts": "2026-11-27T20:30:41", "event": "agent_call", "stage": "stories", "role": "pm", "llm": "openai", "attempt": 0}
+{"ts": "2026-11-27T20:30:45", "event": "gate", "stage": "stories", "decision": "approved"}
+{"ts": "2026-11-27T20:30:50", "event": "agent_call", "stage": "design", "role": "architect", "llm": "openai", "attempt": 0}
+{"ts": "2026-11-27T20:31:13", "event": "gate", "stage": "design", "decision": "approved"}
+{"ts": "2026-11-27T20:31:13", "event": "rag", "query": "A claims portal where customers can register, track claims and upload documents Customer Claim Registration Claim Tracking Document Upload for Claims", "hits": ["api-standards.md#Document upload", "security.md#Audit", "security.md#Authentication and registration", "testing.md#Traceability"]}
+{"ts": "2026-11-27T20:31:16", "event": "agent_call", "stage": "work-items", "role": "scrum_master", "llm": "openai", "attempt": 0}
+{"ts": "2026-11-27T20:31:22", "event": "gate", "stage": "work-items", "decision": "approved"}
+{"ts": "2026-11-27T20:39:13", "event": "start", "name": "Claims Portal", "intent": "A claims portal where customers can register, track claims and upload documents"}
+{"ts": "2026-11-27T20:39:16", "event": "agent_call", "stage": "requirements", "role": "analyst", "llm": "openai", "attempt": 0}
+{"ts": "2026-11-27T20:39:18", "event": "gate", "stage": "requirements", "decision": "approved"}
+{"ts": "2026-11-27T20:39:21", "event": "agent_call", "stage": "stories", "role": "pm", "llm": "openai", "attempt": 0}
+{"ts": "2026-11-27T20:39:22", "event": "gate", "stage": "stories", "decision": "approved"}
+{"ts": "2026-11-27T20:39:26", "event": "agent_call", "stage": "design", "role": "architect", "llm": "openai", "attempt": 0}
+{"ts": "2026-11-27T20:39:26", "event": "gate", "stage": "design", "decision": "approved"}
+{"ts": "2026-11-27T20:39:26", "event": "rag", "query": "A claims portal where customers can register, track claims and upload documents Customer Claims Registration Claims Tracking Document Upload", "hits": ["api-standards.md#Document upload", "security.md#Authentication and registration", "testing.md#Traceability", "security.md#Audit"]}
+{"ts": "2026-11-27T20:39:29", "event": "agent_call", "stage": "work-items", "role": "scrum_master", "llm": "openai", "attempt": 0}
+{"ts": "2026-11-27T20:39:43", "event": "gate", "stage": "work-items", "decision": "approved"}
+{"ts": "2026-11-27T20:40:23", "event": "start", "name": "Claims Portal", "intent": "A claims portal where customers can register, track claims and upload documents"}
+{"ts": "2026-11-27T20:40:25", "event": "agent_call", "stage": "requirements", "role": "analyst", "llm": "openai", "attempt": 0}
+{"ts": "2026-11-27T20:40:34", "event": "gate", "stage": "requirements", "decision": "approved"}
+{"ts": "2026-11-27T20:40:36", "event": "agent_call", "stage": "stories", "role": "pm", "llm": "openai", "attempt": 0}
+{"ts": "2026-11-27T20:40:36", "event": "gate", "stage": "stories", "decision": "approved"}
+{"ts": "2026-11-27T20:40:41", "event": "agent_call", "stage": "design", "role": "architect", "llm": "openai", "attempt": 0}
+{"ts": "2026-11-27T20:40:47", "event": "gate", "stage": "design", "decision": "approved"}
+{"ts": "2026-11-27T20:40:47", "event": "rag", "query": "A claims portal where customers can register, track claims and upload documents Customer Claim Registration Claim Tracking Document Upload for Claims", "hits": ["api-standards.md#Document upload", "security.md#Audit", "security.md#Authentication and registration", "testing.md#Traceability"]}
+{"ts": "2026-11-27T20:40:50", "event": "agent_call", "stage": "work-items", "role": "scrum_master", "llm": "openai", "attempt": 0}
+{"ts": "2026-11-27T20:40:53", "event": "gate", "stage": "work-items", "decision": "approved"}
+{"ts": "2026-11-27T20:40:58", "event": "agent_call", "stage": "construction", "role": "developer", "story": "US-1"}
+{"ts": "2026-11-27T20:41:01", "event": "agent_call", "stage": "construction", "role": "qa", "story": "US-1"}
+{"ts": "2026-11-27T20:41:05", "event": "agent_call", "stage": "construction", "role": "developer", "story": "US-2"}
+{"ts": "2026-11-27T20:41:08", "event": "agent_call", "stage": "construction", "role": "qa", "story": "US-2"}
+{"ts": "2026-11-27T20:41:12", "event": "agent_call", "stage": "construction", "role": "developer", "story": "US-3"}
+{"ts": "2026-11-27T20:41:15", "event": "agent_call", "stage": "construction", "role": "qa", "story": "US-3"}
+{"ts": "2026-11-27T20:41:18", "event": "gate", "stage": "construction", "decision": "approved"}
+{"ts": "2026-11-27T20:41:18", "event": "verify", "passed": false}
+{"ts": "2026-11-27T20:57:48", "event": "start", "name": "Claims Portal", "intent": "A claims portal where customers can register, track claims and upload documents"}
+{"ts": "2026-11-27T20:57:50", "event": "agent_call", "stage": "requirements", "role": "analyst", "llm": "openai", "attempt": 0}
+{"ts": "2026-11-27T20:57:54", "event": "gate", "stage": "requirements", "decision": "approved"}
+{"ts": "2026-11-27T20:57:56", "event": "agent_call", "stage": "stories", "role": "pm", "llm": "openai", "attempt": 0}
+{"ts": "2026-11-27T20:57:59", "event": "gate", "stage": "stories", "decision": "approved"}
+{"ts": "2026-11-27T20:58:03", "event": "agent_call", "stage": "design", "role": "architect", "llm": "openai", "attempt": 0}
+{"ts": "2026-11-27T20:58:05", "event": "gate", "stage": "design", "decision": "approved"}
+{"ts": "2026-11-27T20:58:05", "event": "rag", "query": "A claims portal where customers can register, track claims and upload documents Customer Registration of Claims Customer Claim Tracking Document Upload for Claims", "hits": ["api-standards.md#Document upload", "security.md#Audit", "security.md#Authentication and registration", "testing.md#Traceability"]}
+{"ts": "2026-11-27T20:58:08", "event": "agent_call", "stage": "work-items", "role": "scrum_master", "llm": "openai", "attempt": 0}
+{"ts": "2026-11-27T20:58:09", "event": "gate", "stage": "work-items", "decision": "approved"}
+{"ts": "2026-11-27T20:58:17", "event": "agent_call", "stage": "construction", "role": "developer", "story": "US-1"}
+{"ts": "2026-11-27T20:58:19", "event": "agent_call", "stage": "construction", "role": "qa", "story": "US-1"}
+{"ts": "2026-11-27T20:58:23", "event": "agent_call", "stage": "construction", "role": "developer", "story": "US-2"}
+{"ts": "2026-11-27T20:58:26", "event": "agent_call", "stage": "construction", "role": "qa", "story": "US-2"}
+{"ts": "2026-11-27T20:58:31", "event": "agent_call", "stage": "construction", "role": "developer", "story": "US-3"}
+{"ts": "2026-11-27T20:58:33", "event": "agent_call", "stage": "construction", "role": "qa", "story": "US-3"}
+{"ts": "2026-11-27T20:59:47", "event": "gate", "stage": "construction", "decision": "approved"}
+{"ts": "2026-11-27T20:59:48", "event": "verify", "attempt": 0, "passed": true, "failing": []}

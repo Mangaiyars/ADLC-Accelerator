@@ -1,0 +1,262 @@
+{
+  "nodes": [
+    {
+      "id": "REQ-1",
+      "type": "requirement",
+      "title": "Customer Registration of Claims"
+    },
+    {
+      "id": "REQ-2",
+      "type": "requirement",
+      "title": "Customer Claim Tracking"
+    },
+    {
+      "id": "REQ-3",
+      "type": "requirement",
+      "title": "Document Upload for Claims"
+    },
+    {
+      "id": "US-1",
+      "type": "story",
+      "title": "Register a new claim through the portal"
+    },
+    {
+      "id": "US-2",
+      "type": "story",
+      "title": "View the status and progress of submitted claims"
+    },
+    {
+      "id": "US-3",
+      "type": "story",
+      "title": "Upload documents related to a claim"
+    },
+    {
+      "id": "DESIGN",
+      "type": "design",
+      "title": "Design"
+    },
+    {
+      "id": "STD:api-standards.md#document-upload",
+      "type": "standard",
+      "title": "Document upload"
+    },
+    {
+      "id": "STD:security.md#audit",
+      "type": "standard",
+      "title": "Audit"
+    },
+    {
+      "id": "STD:security.md#authentication-and-registration",
+      "type": "standard",
+      "title": "Authentication and registration"
+    },
+    {
+      "id": "STD:testing.md#traceability",
+      "type": "standard",
+      "title": "Traceability"
+    },
+    {
+      "id": "T-1",
+      "type": "task",
+      "title": "Implement claim registration flow in portal",
+      "ref": "19"
+    },
+    {
+      "id": "T-2",
+      "type": "task",
+      "title": "Test claim registration functionality",
+      "ref": "20"
+    },
+    {
+      "id": "T-3",
+      "type": "task",
+      "title": "Review claim registration implementation",
+      "ref": "21"
+    },
+    {
+      "id": "T-4",
+      "type": "task",
+      "title": "Implement claim status and progress display",
+      "ref": "22"
+    },
+    {
+      "id": "T-5",
+      "type": "task",
+      "title": "Test claim status and progress view",
+      "ref": "23"
+    },
+    {
+      "id": "T-6",
+      "type": "task",
+      "title": "Review claim status and progress implementation",
+      "ref": "24"
+    },
+    {
+      "id": "T-7",
+      "type": "task",
+      "title": "Implement document upload feature for claims",
+      "ref": "25"
+    },
+    {
+      "id": "T-8",
+      "type": "task",
+      "title": "Test document upload functionality",
+      "ref": "26"
+    },
+    {
+      "id": "T-9",
+      "type": "task",
+      "title": "Review document upload implementation",
+      "ref": "27"
+    },
+    {
+      "id": "CODE:claims_portal",
+      "type": "code",
+      "path": "src/claims_portal/claims_portal.py"
+    },
+    {
+      "id": "TEST:claims_portal",
+      "type": "test",
+      "path": "tests/test_claims_portal.py",
+      "passed": true
+    },
+    {
+      "id": "CODE:upload_documents",
+      "type": "code",
+      "path": "src/claims_portal/upload_documents.py"
+    },
+    {
+      "id": "TEST:upload_documents",
+      "type": "test",
+      "path": "tests/test_upload_documents.py",
+      "passed": true
+    }
+  ],
+  "edges": [
+    [
+      "REQ-1",
+      "refined_into",
+      "US-1"
+    ],
+    [
+      "REQ-2",
+      "refined_into",
+      "US-2"
+    ],
+    [
+      "REQ-3",
+      "refined_into",
+      "US-3"
+    ],
+    [
+      "REQ-1",
+      "covered_by",
+      "DESIGN"
+    ],
+    [
+      "REQ-2",
+      "covered_by",
+      "DESIGN"
+    ],
+    [
+      "REQ-3",
+      "covered_by",
+      "DESIGN"
+    ],
+    [
+      "STD:api-standards.md#document-upload",
+      "constrains",
+      "DESIGN"
+    ],
+    [
+      "STD:security.md#audit",
+      "constrains",
+      "DESIGN"
+    ],
+    [
+      "STD:security.md#authentication-and-registration",
+      "constrains",
+      "DESIGN"
+    ],
+    [
+      "STD:testing.md#traceability",
+      "constrains",
+      "DESIGN"
+    ],
+    [
+      "US-1",
+      "decomposed_into",
+      "T-1"
+    ],
+    [
+      "US-1",
+      "decomposed_into",
+      "T-2"
+    ],
+    [
+      "US-1",
+      "decomposed_into",
+      "T-3"
+    ],
+    [
+      "US-2",
+      "decomposed_into",
+      "T-4"
+    ],
+    [
+      "US-2",
+      "decomposed_into",
+      "T-5"
+    ],
+    [
+      "US-2",
+      "decomposed_into",
+      "T-6"
+    ],
+    [
+      "US-3",
+      "decomposed_into",
+      "T-7"
+    ],
+    [
+      "US-3",
+      "decomposed_into",
+      "T-8"
+    ],
+    [
+      "US-3",
+      "decomposed_into",
+      "T-9"
+    ],
+    [
+      "US-1",
+      "realized_by",
+      "CODE:claims_portal"
+    ],
+    [
+      "US-1",
+      "verified_by",
+      "TEST:claims_portal"
+    ],
+    [
+      "US-2",
+      "realized_by",
+      "CODE:claims_portal"
+    ],
+    [
+      "US-2",
+      "verified_by",
+      "TEST:claims_portal"
+    ],
+    [
+      "US-3",
+      "realized_by",
+      "CODE:upload_documents"
+    ],
+    [
+      "US-3",
+      "verified_by",
+      "TEST:upload_documents"
+    ]
+  ]
+}

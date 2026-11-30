@@ -1,0 +1,14 @@
+{"ts": "2026-11-27T20:21:52", "event": "start", "name": "ClaimsPortal", "intent": "..."}
+{"ts": "2026-11-27T20:21:52", "event": "agent_call", "stage": "requirements", "role": "analyst", "llm": "mock", "attempt": 0}
+{"ts": "2026-11-27T20:22:01", "event": "gate", "stage": "requirements", "decision": "approved"}
+{"ts": "2026-11-27T20:22:01", "event": "agent_call", "stage": "stories", "role": "pm", "llm": "mock", "attempt": 0}
+{"ts": "2026-11-27T20:22:02", "event": "gate", "stage": "stories", "decision": "approved"}
+{"ts": "2026-11-27T20:22:02", "event": "agent_call", "stage": "design", "role": "architect", "llm": "mock", "attempt": 0}
+{"ts": "2026-11-27T20:22:05", "event": "gate", "stage": "design", "decision": "approved"}
+{"ts": "2026-11-27T20:22:05", "event": "rag", "query": "... ...", "hits": []}
+{"ts": "2026-11-27T20:22:05", "event": "agent_call", "stage": "work-items", "role": "scrum_master", "llm": "mock", "attempt": 0}
+{"ts": "2026-11-27T20:22:09", "event": "gate", "stage": "work-items", "decision": "approved"}
+{"ts": "2026-11-27T20:22:09", "event": "agent_call", "stage": "construction", "role": "developer", "story": "US-1"}
+{"ts": "2026-11-27T20:22:09", "event": "agent_call", "stage": "construction", "role": "qa", "story": "US-1"}
+{"ts": "2026-11-27T20:22:15", "event": "gate", "stage": "construction", "decision": "approved"}
+{"ts": "2026-11-27T20:22:15", "event": "verify", "passed": false}

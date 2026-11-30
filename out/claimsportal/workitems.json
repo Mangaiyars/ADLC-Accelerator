@@ -1,0 +1,155 @@
+{
+  "tracker": "ado",
+  "dry_run": true,
+  "refs": {
+    "EP-1": "ADO-DRY-1",
+    "US-1": "ADO-DRY-2",
+    "T-1": "ADO-DRY-3",
+    "T-2": "ADO-DRY-4",
+    "T-3": "ADO-DRY-5"
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "url": "https://dev.azure.com/mangaiyars/ClaimsPortal/_apis/wit/workitems/$Epic?api-version=7.1",
+      "headers": {
+        "Content-Type": "application/json-patch+json",
+        "Authorization": "***"
+      },
+      "body": [
+        {
+          "op": "add",
+          "path": "/fields/System.Title",
+          "value": "ClaimsPortal"
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Description",
+          "value": "..."
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "url": "https://dev.azure.com/mangaiyars/ClaimsPortal/_apis/wit/workitems/$User%20Story?api-version=7.1",
+      "headers": {
+        "Content-Type": "application/json-patch+json",
+        "Authorization": "***"
+      },
+      "body": [
+        {
+          "op": "add",
+          "path": "/fields/System.Title",
+          "value": "US-1: ..."
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Description",
+          "value": "As a user, I want ... so that I can achieve my goal without manual effort.<br><br>Traces to REQ-1"
+        },
+        {
+          "op": "add",
+          "path": "/fields/Microsoft.VSTS.Common.AcceptanceCriteria",
+          "value": "<ul><li>Given a valid user, when they ..., then the system confirms success</li><li>Given invalid input, when submitted, then a clear error is returned and nothing is persisted</li></ul>"
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Tags",
+          "value": "REQ-1"
+        },
+        {
+          "op": "add",
+          "path": "/relations/-",
+          "value": {
+            "rel": "System.LinkTypes.Hierarchy-Reverse",
+            "url": "https://dev.azure.com/mangaiyars/_apis/wit/workItems/ADO-DRY-1"
+          }
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "url": "https://dev.azure.com/mangaiyars/ClaimsPortal/_apis/wit/workitems/$Task?api-version=7.1",
+      "headers": {
+        "Content-Type": "application/json-patch+json",
+        "Authorization": "***"
+      },
+      "body": [
+        {
+          "op": "add",
+          "path": "/fields/System.Title",
+          "value": "Implement: ..."
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Description",
+          "value": ""
+        },
+        {
+          "op": "add",
+          "path": "/relations/-",
+          "value": {
+            "rel": "System.LinkTypes.Hierarchy-Reverse",
+            "url": "https://dev.azure.com/mangaiyars/_apis/wit/workItems/ADO-DRY-2"
+          }
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "url": "https://dev.azure.com/mangaiyars/ClaimsPortal/_apis/wit/workitems/$Task?api-version=7.1",
+      "headers": {
+        "Content-Type": "application/json-patch+json",
+        "Authorization": "***"
+      },
+      "body": [
+        {
+          "op": "add",
+          "path": "/fields/System.Title",
+          "value": "Write tests for: ..."
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Description",
+          "value": ""
+        },
+        {
+          "op": "add",
+          "path": "/relations/-",
+          "value": {
+            "rel": "System.LinkTypes.Hierarchy-Reverse",
+            "url": "https://dev.azure.com/mangaiyars/_apis/wit/workItems/ADO-DRY-2"
+          }
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "url": "https://dev.azure.com/mangaiyars/ClaimsPortal/_apis/wit/workitems/$Task?api-version=7.1",
+      "headers": {
+        "Content-Type": "application/json-patch+json",
+        "Authorization": "***"
+      },
+      "body": [
+        {
+          "op": "add",
+          "path": "/fields/System.Title",
+          "value": "Review: ..."
+        },
+        {
+          "op": "add",
+          "path": "/fields/System.Description",
+          "value": ""
+        },
+        {
+          "op": "add",
+          "path": "/relations/-",
+          "value": {
+            "rel": "System.LinkTypes.Hierarchy-Reverse",
+            "url": "https://dev.azure.com/mangaiyars/_apis/wit/workItems/ADO-DRY-2"
+          }
+        }
+      ]
+    }
+  ]
+}
