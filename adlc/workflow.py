@@ -166,8 +166,9 @@ class Workflow:
         except Exception as exc:
             t = cfg.tracker
             if t.created:
+                n_created = len(t.created)
                 left = t.rollback()
-                self._audit("rollback", tracker=t.name, created=len(t.created) + len(left), not_undone=left)
+                self._audit("rollback", tracker=t.name, created=n_created, not_undone=left)
                 note = (f"; rolled back the items already created in {t.name}" if not left
                         else f"; could NOT undo these {t.name} items, remove them manually: {left}")
                 raise RuntimeError(f"Work-item creation failed: {exc}{note}") from exc
