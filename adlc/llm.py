@@ -20,7 +20,13 @@ def slugify(text: str, sep: str = "_", max_len: int = 40) -> str:
 def extract_json(raw: str) -> dict:
     """Pull the first JSON object out of a model reply (handles code fences / chatter)."""
     raw = raw.strip()
-    fence = re.search(r"```(?:json)?\s*(.*?)```", raw, re.S)
+    try:  # a clean JSON reply may itself contain ``` inside string values; try it whole first
+        obj = json.loads(raw)
+        if isinstance(obj, dict):
+            return obj
+    except ValueError:
+        pass
+    fence = re.match(r"^```(?:json)?\s*(.*)```\s*$", raw, re.S)  # outer fence only (greedy to the last fence)
     if fence:
         raw = fence.group(1).strip()
     start, end = raw.find("{"), raw.rfind("}")
@@ -60,8 +66,11 @@ class AnthropicLLM(LLM):
                 "content-type": "application/json",
             },
         )
-        with urllib.request.urlopen(req, timeout=180) as r:
-            data = json.load(r)
+        try:
+            with urllib.request.urlopen(req, timeout=180) as r:
+                data = json.load(r)
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(f"Anthropic API {e.code}: {e.read().decode('utf-8', 'replace')[:500]}") from e
         return "".join(b.get("text", "") for b in data["content"] if b.get("type") == "text")
 
 

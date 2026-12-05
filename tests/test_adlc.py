@@ -316,3 +316,25 @@ def test_unfixable_code_is_reported_not_verified(tmp_path):
     assert "❌" in (res.out_dir / "TRACEABILITY.md").read_text()
     audit = (res.out_dir / "audit.jsonl").read_text()
     assert audit.count('"event": "repair"') == 6  # 3 stories x MAX_REPAIRS(2), then it stops
+
+
+def test_extract_json_keeps_fences_inside_strings():
+    from adlc.llm import extract_json
+
+    raw = r'{"design_md": "# D\n```mermaid\ngraph TD\n```\nend", "components": []}'
+    assert extract_json(raw)["design_md"].count("```") == 2
+    assert extract_json('Sure!\n```json\n{"a": 1}\n```')["a"] == 1
+
+
+def test_bridge_rejects_cross_site_posts():
+    from adlc import server
+
+    class H:
+        def __init__(self, headers):
+            self.headers = headers
+
+    check = server.Handler._csrf_error
+    assert check(H({"Content-Type": "text/plain"})) is not None
+    assert check(H({"Content-Type": "application/json", "Origin": "https://evil.example"})) is not None
+    assert check(H({"Content-Type": "application/json"})) is None
+    assert check(H({"Content-Type": "application/json; charset=utf-8", "Origin": "http://localhost:3000"})) is None

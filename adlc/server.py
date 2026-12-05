@@ -1,0 +1,291 @@
+"""Local HTTP bridge for the React UI. Run with ``python -m adlc.server``."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+from .cli import DEFAULT_KB, _load_dotenv
+from .graph import KnowledgeGraph
+from .llm import get_llm, slugify
+from .rag import KnowledgeBase
+from .trackers import get_tracker
+from .workflow import Config, Rejected, Workflow
+
+OUT = Path(os.getenv("ADLC_OUT", "out")).resolve()
+RUNS: dict[str, dict] = {}
+LOCK = threading.RLock()
+STAGES = {"requirements", "stories", "design", "work-items", "construction"}
+
+
+class Run:
+    def __init__(self, data: dict):
+        self.id = uuid.uuid4().hex
+        self.lock = threading.Condition()
+        self.data = data
+        self.events: list[dict] = []
+        self.status = "queued"
+        self.pending: dict | None = None
+        self.answer: tuple[str, str] | None = None
+        self.root: Path | None = None
+        self.error: str | None = None
+        self.result: dict = {}
+
+    def emit(self, event: dict):
+        with self.lock:
+            self.events.append(event)
+            if event["type"] == "approval_required":
+                self.status = "waiting_approval"
+                self.pending = event
+            elif event["type"] == "stage_started":
+                self.status = "running"
+            elif event["type"] == "run_completed":
+                self.status = "completed"
+                self.result = {k: v for k, v in event.items() if k != "type"}
+            self.lock.notify_all()
+
+    def review(self, stage: str, output: dict, summary: str) -> tuple[str, str]:
+        if stage in STAGES:
+            with self.lock:
+                self.pending = {"type": "approval_required", "stage": stage, "summary": summary, "output": output}
+                self.status = "waiting_approval"
+                self.lock.notify_all()
+                while self.answer is None:
+                    self.lock.wait()
+                answer, feedback = self.answer
+                self.answer = None
+                self.pending = None
+                self.status = "running"
+                return answer, feedback
+        return "approve", ""
+
+    def snapshot(self):
+        with self.lock:
+            return {"id": self.id, "status": self.status, "events": self.events[-100:],
+                    "pending": self.pending, "result": self.result, "error": self.error,
+                    "outDir": str(self.root) if self.root else None}
+
+
+def _start(run: Run):
+    try:
+        name = run.data["name"].strip()
+        intent = run.data["intent"].strip()
+        llm_name, tracker_name = run.data["llm"], run.data["tracker"]
+        if len(re.findall(r"[A-Za-z]{3,}", intent)) < 4:
+            raise ValueError("Describe the project in a complete sentence (at least four meaningful words).")
+        if llm_name not in {"mock", "openai", "anthropic"}:
+            raise ValueError("Choose mock, OpenAI, or Anthropic.")
+        if tracker_name not in {"local", "ado", "jira", "asana", "github"}:
+            raise ValueError("Choose local, Azure DevOps, Jira, Asana, or GitHub Issues.")
+        if llm_name == "openai" and not os.getenv("OPENAI_API_KEY"):
+            raise ValueError("Set OPENAI_API_KEY in the server environment or .env before choosing OpenAI.")
+        if llm_name == "anthropic" and not os.getenv("ANTHROPIC_API_KEY"):
+            raise ValueError("Set ANTHROPIC_API_KEY in the server environment or .env before choosing Anthropic.")
+        live = bool(run.data.get("live")) and tracker_name != "local"
+        if run.data.get("live") and tracker_name == "local":
+            raise ValueError("Local work items are written to the run output and do not use live mode.")
+        run.status = "running"
+        run.emit({"type": "stage_started", "stage": "inception"})
+        root = OUT / slugify(name, "-")
+        run.root = root
+        tracker = get_tracker(tracker_name, root, live=live)
+        cfg = Config(name=name, intent=intent, out_dir=OUT, llm=get_llm(llm_name), tracker=tracker,
+                     knowledge=KnowledgeBase.from_dir(Path(os.getenv("ADLC_KNOWLEDGE", str(DEFAULT_KB)))),
+                     review=run.review, on_event=run.emit)
+        result = Workflow(cfg).run()
+        run.root = result.out_dir
+        if run.status not in ("completed", "stopped"):
+            run.status = "completed"
+    except Rejected as exc:
+        run.error = f"Stopped at approval gate: {exc}"
+        run.status = "stopped"
+        run.emit({"type": "run_stopped", "reason": str(exc)})
+    except Exception as exc:  # surface actionable details without process crash
+        run.error = str(exc)
+        run.status = "failed"
+        run.emit({"type": "run_failed", "error": run.error})
+
+
+def _validate_start(body: dict) -> str | None:
+    if not isinstance(body.get("name"), str) or not body["name"].strip() or len(body["name"]) > 100:
+        return "Enter a project name (1–100 characters)."
+    if not isinstance(body.get("intent"), str) or not body["intent"].strip() or len(body["intent"]) > 30000:
+        return "Enter project intent, or provide it from a text file (maximum 30,000 characters)."
+    if len(re.findall(r"[A-Za-z]{3,}", body["intent"])) < 4:
+        return "Describe the project in a complete sentence with at least four meaningful words."
+    if body.get("llm") not in {"mock", "openai", "anthropic"}:
+        return "Choose mock, OpenAI, or Anthropic."
+    if body.get("tracker") not in {"local", "ado", "jira", "asana", "github"}:
+        return "Choose local, Azure DevOps, Jira, Asana, or GitHub Issues."
+    if body.get("live") not in (None, False, True) or body.get("confirmLive") not in (None, False, True):
+        return "Live mode and its confirmation must be selected explicitly."
+    if body.get("live") and not body.get("confirmLive"):
+        return "Confirm live tracker writes before starting this run."
+    if body.get("live") and body.get("tracker") == "local":
+        return "Local work items are written to the run output and do not use live mode."
+    if body.get("llm") == "openai" and not os.getenv("OPENAI_API_KEY"):
+        return "Set OPENAI_API_KEY in the server environment or .env before choosing OpenAI."
+    if body.get("llm") == "anthropic" and not os.getenv("ANTHROPIC_API_KEY"):
+        return "Set ANTHROPIC_API_KEY in the server environment or .env before choosing Anthropic."
+    if body.get("live"):
+        required = {"ado": ("ADLC_ADO_ORG", "ADLC_ADO_PROJECT", "ADLC_ADO_PAT"),
+                    "jira": ("JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_TOKEN", "JIRA_PROJECT"),
+                    "asana": ("ASANA_TOKEN", "ASANA_PROJECT_GID"),
+                    "github": ("GITHUB_TOKEN", "GITHUB_REPO")}[body["tracker"]]
+        missing = [key for key in required if not os.getenv(key)]
+        if missing:
+            return f"Set tracker credentials in the server environment or .env: {', '.join(missing)}."
+    return None
+
+
+def _artifact_path(root: Path, relative: str) -> Path:
+    target = (root / relative).resolve()
+    if not target.is_relative_to(root.resolve()) or not target.is_file():
+        raise FileNotFoundError("Artifact not found in this run.")
+    return target
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "ADLCBridge/1.0"
+
+    def log_message(self, *_):
+        pass
+
+    def _json(self, code: int, body: dict):
+        raw = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Access-Control-Allow-Origin", os.getenv("ADLC_UI_ORIGIN", "http://localhost:3000"))
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", os.getenv("ADLC_UI_ORIGIN", "http://localhost:3000"))
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _csrf_error(self) -> str | None:
+        """Reject cross-site writes: browsers cannot send application/json cross-origin without a preflight."""
+        origin = self.headers.get("Origin")
+        if origin and origin != os.getenv("ADLC_UI_ORIGIN", "http://localhost:3000"):
+            return "Origin not allowed."
+        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+            return "Content-Type must be application/json."
+        return None
+
+    def _body(self):
+        length = int(self.headers.get("Content-Length", 0) or 0)
+        if length > 1_000_000:
+            raise ValueError("Request body too large.")
+        return json.loads(self.rfile.read(length) or b"{}")
+
+    def do_POST(self):
+        path = urlparse(self.path).path.strip("/").split("/")
+        csrf = self._csrf_error()
+        if csrf:
+            return self._json(403, {"error": csrf})
+        try:
+            body = self._body()
+            if path == ["api", "runs"]:
+                validation_error = _validate_start(body)
+                if validation_error:
+                    return self._json(400, {"error": validation_error})
+                run = Run(body)
+                with LOCK:
+                    RUNS[run.id] = run
+                threading.Thread(target=_start, args=(run,), daemon=True).start()
+                return self._json(202, run.snapshot())
+            if len(path) == 4 and path[:2] == ["api", "runs"] and path[3] == "action":
+                run = RUNS.get(path[2])
+                if not run:
+                    return self._json(404, {"error": "Run not found."})
+                decision, feedback = body.get("decision"), body.get("feedback", "")
+                with run.lock:
+                    if not run.pending:
+                        return self._json(409, {"error": "There is no approval waiting for this run."})
+                    stage = run.pending.get("stage")
+                    allowed = {"approve", "quit"} if stage == "construction" else {"approve", "revise", "quit"}
+                    if decision not in allowed:
+                        return self._json(400, {"error": f"Unsupported decision for {stage}."})
+                    if decision == "revise" and (not isinstance(feedback, str) or not feedback.strip() or len(feedback) > 4000):
+                        return self._json(400, {"error": "Provide revision feedback (maximum 4,000 characters)."})
+                    run.answer = (decision, feedback.strip() if isinstance(feedback, str) else "")
+                    run.pending = None
+                    run.status = "running"
+                    run.lock.notify_all()
+                return self._json(200, run.snapshot())
+            return self._json(404, {"error": "Unknown endpoint."})
+        except (ValueError, KeyError, json.JSONDecodeError) as exc:
+            return self._json(400, {"error": str(exc)})
+
+    def do_GET(self):
+        parts = [unquote(x) for x in urlparse(self.path).path.strip("/").split("/")]
+        try:
+            if parts == ["api", "health"]:
+                return self._json(200, {"ok": True})
+            if len(parts) >= 3 and parts[:2] == ["api", "runs"]:
+                run = RUNS.get(parts[2])
+                if not run:
+                    return self._json(404, {"error": "Run not found."})
+                if len(parts) == 3:
+                    return self._json(200, run.snapshot())
+                if len(parts) == 4 and parts[3] == "artifacts":
+                    if not run.root:
+                        return self._json(200, {"artifacts": []})
+                    files = []
+                    for file in run.root.rglob("*"):
+                        if file.is_file() and file.resolve().is_relative_to(run.root.resolve()):
+                            files.append(file.relative_to(run.root).as_posix())
+                    return self._json(200, {"artifacts": sorted(files)})
+                if len(parts) >= 5 and parts[3] == "artifacts":
+                    if not run.root:
+                        return self._json(404, {"error": "Run output is not available yet."})
+                    try:
+                        target = _artifact_path(run.root, "/".join(parts[4:]))
+                    except FileNotFoundError:
+                        return self._json(404, {"error": "Artifact not found in this run."})
+                    return self._json(200, {"path": target.relative_to(run.root).as_posix(),
+                                            "content": target.read_text(encoding="utf-8", errors="replace")[:200000]})
+                if len(parts) == 4 and parts[3] == "trace":
+                    if not run.root or not (run.root / "graph.json").is_file():
+                        return self._json(409, {"error": "Traceability is available after the workflow completes."})
+                    graph = KnowledgeGraph.load(run.root / "graph.json")
+                    node = self.path_query().get("node", [None])[0]
+                    if node:
+                        if node not in graph.nodes:
+                            return self._json(404, {"error": f"Unknown graph node: {node}"})
+                        return self._json(200, {"impact": graph.impact(node)})
+                    return self._json(200, {"coverage": graph.coverage()})
+            return self._json(404, {"error": "Unknown endpoint."})
+        except Exception as exc:
+            return self._json(400, {"error": str(exc)})
+
+    def path_query(self):
+        from urllib.parse import parse_qs
+        return parse_qs(urlparse(self.path).query)
+
+
+def main():
+    global OUT
+    _load_dotenv()
+    OUT = Path(os.getenv("ADLC_OUT", "out")).resolve()
+    address = os.getenv("ADLC_API_HOST", "127.0.0.1")
+    port = int(os.getenv("ADLC_API_PORT", "8765"))
+    OUT.mkdir(parents=True, exist_ok=True)
+    print(f"ADLC API listening on http://{address}:{port} (output: {OUT})")
+    ThreadingHTTPServer((address, port), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

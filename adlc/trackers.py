@@ -120,8 +120,44 @@ class AzureDevOps(Tracker):
         "basic": ("Issue", False),
     }
 
+    DETECT = (("Product Backlog Item", "scrum"), ("User Story", "agile"), ("Requirement", "cmmi"), ("Issue", "basic"))
+
+    def __init__(self, dry_run: bool = True):
+        super().__init__(dry_run)
+        self._detected: str | None = None
+        self._type_names: list[str] | None = None
+        if not dry_run and self._creds():
+            self._preflight()
+
+    @staticmethod
+    def _creds() -> bool:
+        return bool(_env("ADLC_ADO_ORG", "") and _env("ADLC_ADO_PROJECT", "") and _env("ADLC_ADO_PAT", ""))
+
+    def _fetch_types(self) -> list[str]:
+        org, proj = _env("ADLC_ADO_ORG", ""), _env("ADLC_ADO_PROJECT", "")
+        pat = base64.b64encode(f":{_env('ADLC_ADO_PAT', '')}".encode()).decode()
+        url = f"https://dev.azure.com/{org}/{urllib.parse.quote(proj)}/_apis/wit/workitemtypes?api-version=7.1"
+        req = urllib.request.Request(url, headers={"Authorization": f"Basic {pat}"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return [t["name"] for t in json.load(r)["value"]]
+
+    def _preflight(self) -> None:
+        """Detect the project's process template; fail before creating anything if the config contradicts it."""
+        try:
+            self._type_names = names = self._fetch_types()
+        except (urllib.error.URLError, KeyError, ValueError):
+            return  # cannot verify; fall back to configured/default types
+        self._detected = next((p for t, p in self.DETECT if t in names), None)
+        forced = _env("ADLC_ADO_PROCESS", "").lower()
+        if forced in self.PROCESS and self.PROCESS[forced][0] not in names:
+            raise RuntimeError(
+                f"ADLC_ADO_PROCESS={forced} needs work item type '{self.PROCESS[forced][0]}', which this project "
+                f"does not have (found: {', '.join(names)}). Unset it to auto-detect"
+                f"{f' (detected: {self._detected})' if self._detected else ''}."
+            )
+
     def _types(self):
-        proc = _env("ADLC_ADO_PROCESS", "agile").lower()
+        proc = (_env("ADLC_ADO_PROCESS", "") or self._detected or "agile").lower()
         if proc not in self.PROCESS:
             raise ValueError(f"ADLC_ADO_PROCESS must be one of {sorted(self.PROCESS)}")
         story, has_ac = self.PROCESS[proc]
@@ -175,22 +211,22 @@ class AzureDevOps(Tracker):
 
     def check(self) -> str:
         """Verify org/project/PAT with a read-only call. Returns a human-readable result."""
-        org, proj = _env("ADLC_ADO_ORG", ""), _env("ADLC_ADO_PROJECT", "")
-        if not (org and proj and _env("ADLC_ADO_PAT", "")):
-            return "Missing ADLC_ADO_ORG / ADLC_ADO_PROJECT / ADLC_ADO_PAT"
-        pat = base64.b64encode(f":{_env('ADLC_ADO_PAT', '')}".encode()).decode()
-        url = f"https://dev.azure.com/{org}/_apis/projects/{urllib.parse.quote(proj)}?api-version=7.1"
-        req = urllib.request.Request(url, headers={"Authorization": f"Basic {pat}"})
+        if not self._creds():
+            return "FAILED: missing ADLC_ADO_ORG / ADLC_ADO_PROJECT / ADLC_ADO_PAT"
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                d = json.load(r)
-            return f"OK: project '{d['name']}' reachable (process template is set in project settings; ADLC_ADO_PROCESS={_env('ADLC_ADO_PROCESS', 'agile')})"
+            names = self._fetch_types()
         except urllib.error.HTTPError as e:
             hint = {401: "PAT invalid/expired or wrong org", 403: "PAT lacks scope (needs Work Items: Read & write)",
                     404: "organization or project name not found"}.get(e.code, "")
             return f"FAILED {e.code}: {hint}"
         except urllib.error.URLError as e:
             return f"FAILED: cannot reach dev.azure.com ({e.reason})"
+        det = next((p for t, p in self.DETECT if t in names), None)
+        if not det:
+            return f"FAILED: could not detect a process template from work item types: {', '.join(names)}"
+        forced = _env("ADLC_ADO_PROCESS", "")
+        note = f"; ADLC_ADO_PROCESS={forced} overrides it" if forced and forced.lower() != det else ""
+        return f"OK: detected process template '{det}'{note}"
 
 
 class Jira(Tracker):

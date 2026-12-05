@@ -1,0 +1,7 @@
+{
+  "name": "adlc-accelerator-ui",
+  "private": true,
+  "scripts": { "dev": "next dev", "build": "next build", "start": "next start", "test": "node --test tests-ui/*.test.mjs" },
+  "dependencies": { "next": "^15.5.0", "react": "^19.1.0", "react-dom": "^19.1.0" },
+  "devDependencies": { "@types/node": "^22.15.0", "@types/react": "^19.1.0", "@types/react-dom": "^19.1.0", "typescript": "^5.9.0" }
+}

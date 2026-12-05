@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from .graph import KnowledgeGraph
-from .llm import get_llm
+from .llm import get_llm, slugify
 from .rag import KnowledgeBase
 import os
 import re
@@ -73,17 +73,18 @@ def main(argv=None) -> int:
         ap.error("the intent looks like a placeholder; describe what to build in a real sentence, e.g. "
                  "--intent \"A claims portal where customers can register, track claims and upload documents\"")
     out = Path(a.out)
+    run_dir = out / slugify(a.name, "-")  # same folder the Workflow uses
     cfg = Config(
         name=a.name,
         intent=intent.strip(),
         out_dir=out,
         llm=get_llm(a.llm),
-        tracker=get_tracker(a.tracker, out / a.name.lower().replace(" ", "-"), live=a.live),
+        tracker=get_tracker(a.tracker, run_dir, live=a.live),
         knowledge=KnowledgeBase.from_dir(a.knowledge),
         auto_approve=a.auto_approve,
     )
     cfg.out_dir.mkdir(parents=True, exist_ok=True)
-    (out / a.name.lower().replace(" ", "-")).mkdir(parents=True, exist_ok=True)
+    run_dir.mkdir(parents=True, exist_ok=True)
     try:
         res = Workflow(cfg).run()
     except Rejected as e:

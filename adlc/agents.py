@@ -19,7 +19,13 @@ class Agent:
             f"{self.instruction}\n\nInput:\n{json.dumps(payload, indent=2)}\n\n"
             f"Return ONLY a JSON object matching this shape:\n{self.schema}"
         )
-        return extract_json(llm.complete(self.role, self.system, prompt, context, payload))
+        err: Exception | None = None
+        for _ in range(2):  # one retry on a malformed / truncated reply
+            try:
+                return extract_json(llm.complete(self.role, self.system, prompt, context, payload))
+            except ValueError as e:  # includes json.JSONDecodeError
+                err = e
+        raise ValueError(f"{self.role}: model returned invalid JSON twice ({err})")
 
 
 COMMON = (

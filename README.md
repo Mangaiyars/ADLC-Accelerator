@@ -29,6 +29,39 @@ python -m adlc trace out/claims-portal --node REQ-2
 pip install pytest && pytest -q
 ```
 
+## React / Next.js interface
+
+The UI uses the existing Python `Workflow`, LLMs, trackers, knowledge base, and traceability graph. The local Python bridge runs the workflow in a background thread and waits at the same approval gates as the CLI. Runs do not pause or resume after the bridge process stops; keep that process running for the duration of a run. Provider and tracker credentials are read only by Python from its environment or the repository `.env` file.
+
+Requirements: Python 3.10+ and Node.js 22.12+ (npm 10+). Install the UI dependencies once:
+
+```bash
+npm install
+```
+
+Copy `.env.example` to `.env` and fill only the credentials for the provider / tracker you intend to use. Start the bridge and UI in separate terminals, from the repository root:
+
+```bash
+# Terminal 1: Python API bridge and existing agent workflow
+python -m adlc.server
+
+# Terminal 2: React interface
+npm run dev
+```
+
+Open <http://localhost:3000>. The Python bridge listens on `127.0.0.1:8765`; configure `ADLC_API_HOST`, `ADLC_API_PORT`, and `ADLC_OUT` to change its bind address, port, or artifact output directory. Set `ADLC_API_URL` for Next.js when the bridge uses a different address. `ADLC_UI_ORIGIN` changes the bridge's allowed UI origin. The server reads `.env` using the existing minimal loader; shell environment values take precedence.
+
+The LLM choices are `mock`, `openai`, and `anthropic`. The tracker choices are `local`, `ado` (Azure DevOps), `jira`, `asana`, and `github` (GitHub Issues). Non-local tracker runs stay in dry-run mode unless **Create items in the live tracker** is selected and the additional live-write confirmation is checked. The UI displays planned work items separately from items sent to a live tracker. The Python bridge must remain running during a run: its approval wait is in-memory and runs cannot be resumed after a bridge restart.
+
+To build the UI and run its focused UI checks:
+
+```bash
+npm run build
+npm test
+```
+
+The Python bridge and workflow integration tests are included in `pytest -q`.
+
 ### Azure DevOps (recommended path)
 
 ```bash

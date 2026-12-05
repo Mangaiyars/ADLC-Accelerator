@@ -38,6 +38,8 @@ class Config:
     knowledge: KnowledgeBase
     auto_approve: bool = False
     ask: Callable[[str], str] = input  # injectable for tests
+    on_event: Callable[[dict], None] | None = None
+    review: Callable[[str, dict, str], tuple[str, str]] | None = None
 
 
 @dataclass
@@ -56,12 +58,17 @@ class Workflow:
         self.root.mkdir(parents=True, exist_ok=True)
         (self.root / "specs").mkdir(exist_ok=True)
         self.graph = KnowledgeGraph()
-        self.package = slugify(cfg.name)
+        pkg = slugify(cfg.name)
+        self.package = f"p_{pkg}" if pkg[0].isdigit() else pkg  # must be a valid Python identifier
 
     # -- governance --------------------------------------------------------------
     def _audit(self, event: str, **data):
         with (self.root / "audit.jsonl").open("a", encoding="utf-8") as f:
             f.write(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "event": event, **data}) + "\n")
+
+    def _emit(self, event: str, **data):
+        if self.cfg.on_event:
+            self.cfg.on_event({"type": event, **data})
 
     def _stage(self, stage: str, role: str, payload: dict, render: Callable[[dict], str], context: str = "") -> dict:
         """Run an agent, show the artifact, and loop on reviewer feedback until approved."""
@@ -71,25 +78,36 @@ class Workflow:
             out = AGENTS[role].run(self.cfg.llm, p, context)
             self._audit("agent_call", stage=stage, role=role, llm=self.cfg.llm.name, attempt=attempt)
             summary = render(out)
+            self._emit("stage_result", stage=stage, role=role, attempt=attempt + 1, output=out, summary=summary)
             if self.cfg.auto_approve:
                 self._audit("gate", stage=stage, decision="auto-approved")
                 return out
-            print(f"\n=== {stage} (by {role}) ===\n{summary}")
-            ans = self.cfg.ask("Approve? [y]es / [n]o+feedback / [q]uit: ").strip().lower()
+            self._emit("approval_required", stage=stage, summary=summary)
+            if self.cfg.review:
+                decision, feedback = self.cfg.review(stage, out, summary)
+                ans = {"approve": "yes", "revise": "no"}.get(decision.strip().lower(), decision.strip().lower())
+            else:
+                print(f"\n=== {stage} (by {role}) ===\n{summary}")
+                ans = self.cfg.ask("Approve? [y]es / [n]o+feedback / [q]uit: ").strip().lower()
+                feedback = ""
             if ans in ("y", "yes", ""):
                 self._audit("gate", stage=stage, decision="approved")
+                self._emit("stage_approved", stage=stage)
                 return out
             if ans in ("q", "quit"):
                 self._audit("gate", stage=stage, decision="quit")
                 raise Rejected(stage)
-            feedback = self.cfg.ask("Feedback for the agent: ").strip()
+            if not self.cfg.review:
+                feedback = self.cfg.ask("Feedback for the agent: ").strip()
             self._audit("gate", stage=stage, decision="revise", feedback=feedback)
+            self._emit("revision_requested", stage=stage, feedback=feedback, attempt=attempt + 1)
         raise Rejected(f"{stage}: too many revisions")
 
     # -- pipeline ----------------------------------------------------------------
     def run(self) -> Result:
         cfg, g = self.cfg, self.graph
         self._audit("start", name=cfg.name, intent=cfg.intent)
+        self._emit("run_started", stage="inception")
 
         # INCEPTION 1: requirements
         reqs = self._stage(
@@ -110,6 +128,9 @@ class Workflow:
         )["stories"]
         md = ["# User stories", ""]
         for s in stories:
+            if s.get("req") not in g.nodes:
+                raise ValueError(f"Story {s.get('id')} references unknown requirement {s.get('req')!r}; "
+                                 f"known: {sorted(n for n in g.nodes)}")
             md += [f"## {s['id']}: {s['title']}  _(→ {s['req']})_",
                    f"As a {s['as_a']}, I want {s['i_want']} so that {s['so_that']}.", ""]
             md += [f"- {a}" for a in s["acceptance"]] + [""]
@@ -144,12 +165,17 @@ class Workflow:
 
         # CONSTRUCTION: scaffold + code + tests per story ("bolt")
         project = self.root / "project"
+        self._emit("stage_started", stage="construction")
         scaffold(project, slugify(cfg.name, "-"), self.package)
         built: dict[str, dict] = {}
         for s in stories:
             dev = AGENTS["developer"].run(cfg.llm, {"story": s, "package": self.package})
             self._audit("agent_call", stage="construction", role="developer", story=s["id"])
             module = slugify(dev["module"])
+            if module[0].isdigit():
+                module = f"m_{module}"
+            if any(b["module"] == module for b in built.values()):  # two stories must not share a file
+                module = slugify(f"{module}_{s['id']}")
             qa = AGENTS["qa"].run(
                 cfg.llm, {"story": s, "module": module, "package": self.package, "code": dev["code"]}
             )  # QA sees the code, so it cannot test things that do not exist
@@ -162,27 +188,40 @@ class Workflow:
             g.add_edge(s["id"], "realized_by", code_id)
             g.add_edge(s["id"], "verified_by", test_id)
         if not cfg.auto_approve:
-            print(f"\n=== construction ===\nGenerated {len(built)} modules + tests in {project}")
-            if cfg.ask("Run verification? [y/n]: ").strip().lower() in ("n", "no"):
+            self._emit("stage_result", stage="construction", output={"modules": len(built), "stories": list(built)})
+            self._emit("approval_required", stage="construction", summary=f"Generated {len(built)} modules + tests")
+            if cfg.review:
+                decision, _ = cfg.review("construction", {"modules": len(built), "stories": list(built)}, "Run verification?")
+            else:
+                print(f"\n=== construction ===\nGenerated {len(built)} modules + tests in {project}")
+                decision = cfg.ask("Run verification? [y/n]: ")
+            if decision.strip().lower() in ("n", "no", "q", "quit"):
                 raise Rejected("construction")
+            self._emit("stage_approved", stage="construction")
         self._audit("gate", stage="construction", decision="approved" if not cfg.auto_approve else "auto-approved")
 
         # VERIFY: run each story's tests; repair failing stories (bounded), always audited
+        self._emit("stage_started", stage="verification")
         passed, output = self._verify(project, built, g)
 
         g.save(self.root / "graph.json")
         (self.root / "TRACEABILITY.md").write_text(g.to_markdown(), encoding="utf-8")
-        return Result(self.root, passed, output, g.coverage(), refs)
+        result = Result(self.root, passed, output, g.coverage(), refs)
+        self._emit("run_completed", tests_passed=passed, test_output=output, coverage=result.coverage, refs=refs)
+        return result
 
     def _write_story(self, project: Path, b: dict) -> None:
         (project / "src" / self.package / f"{b['module']}.py").write_text(b["code"], encoding="utf-8")
         (project / "tests" / f"test_{b['module']}.py").write_text(b["test"], encoding="utf-8")
 
     def _pytest(self, project: Path, target: str) -> tuple[bool, str]:
-        proc = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", target],
-            cwd=project, capture_output=True, text=True, timeout=300,
-        )
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", target],
+                cwd=project, capture_output=True, text=True, timeout=120,
+            )
+        except subprocess.TimeoutExpired:
+            return False, f"TIMEOUT: {target} did not finish in 120s (infinite loop or blocking call in generated code?)"
         return proc.returncode == 0, (proc.stdout + proc.stderr)[-3000:]
 
     def _verify(self, project: Path, built: dict, g: KnowledgeGraph) -> tuple[bool, str]:
@@ -198,6 +237,9 @@ class Workflow:
             results = {sid: self._pytest(project, f"tests/test_{b['module']}.py") for sid, b in built.items()}
             failing = [sid for sid, (ok, _) in results.items() if not ok]
             self._audit("verify", attempt=attempt, passed=not failing, failing=failing)
+            self._emit("verification_attempt", stage="verification", attempt=attempt + 1,
+                       passed=not failing, failing=failing,
+                       results={sid: {"passed": ok, "output": out} for sid, (ok, out) in results.items()})
             if not failing or attempt == MAX_REPAIRS:
                 break
             for sid in failing:
@@ -209,6 +251,7 @@ class Workflow:
                 b["code"], b["test"] = fix["code"], fix["test_code"]
                 self._write_story(project, b)
                 self._audit("repair", story=sid, attempt=attempt + 1)
+                self._emit("repair_attempt", stage="verification", story=sid, attempt=attempt + 1)
         for sid, (ok, _) in results.items():
             g.nodes[f"TEST:{built[sid]['module']}"]["passed"] = ok
         bad = {sid: out for sid, (ok, out) in results.items() if not ok}
