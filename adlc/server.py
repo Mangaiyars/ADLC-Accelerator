@@ -167,7 +167,18 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def _host_error(self) -> str | None:
+        """Block DNS rebinding: only answer requests addressed to a known local host name."""
+        host = (self.headers.get("Host") or "").strip().lower()
+        name = host[1:host.index("]")] if host.startswith("[") and "]" in host else host.rsplit(":", 1)[0]
+        extra = {h.strip().lower() for h in os.getenv("ADLC_ALLOWED_HOSTS", "").split(",") if h.strip()}
+        allowed = {"localhost", "127.0.0.1", "::1", os.getenv("ADLC_API_HOST", "127.0.0.1").lower()} | extra
+        return None if name in allowed else "Host not allowed."
+
     def do_OPTIONS(self):
+        bad = self._host_error()
+        if bad:
+            return self._json(403, {"error": bad})
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", os.getenv("ADLC_UI_ORIGIN", "http://localhost:3000"))
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
@@ -192,7 +203,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path.strip("/").split("/")
-        csrf = self._csrf_error()
+        csrf = self._host_error() or self._csrf_error()
         if csrf:
             return self._json(403, {"error": csrf})
         try:
@@ -231,6 +242,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parts = [unquote(x) for x in urlparse(self.path).path.strip("/").split("/")]
+        bad = self._host_error()
+        if bad:
+            return self._json(403, {"error": bad})
         try:
             if parts == ["api", "health"]:
                 return self._json(200, {"ok": True})

@@ -49,7 +49,7 @@ python -m adlc.server
 npm run dev
 ```
 
-Open <http://localhost:3000>. The Python bridge listens on `127.0.0.1:8765`; configure `ADLC_API_HOST`, `ADLC_API_PORT`, and `ADLC_OUT` to change its bind address, port, or artifact output directory. Set `ADLC_API_URL` for Next.js when the bridge uses a different address. `ADLC_UI_ORIGIN` changes the bridge's allowed UI origin. The server reads `.env` using the existing minimal loader; shell environment values take precedence.
+Open <http://localhost:3000>. The Python bridge listens on `127.0.0.1:8765`; configure `ADLC_API_HOST`, `ADLC_API_PORT`, and `ADLC_OUT` to change its bind address, port, or artifact output directory. Set `ADLC_API_URL` for Next.js when the bridge uses a different address. `ADLC_UI_ORIGIN` changes the bridge's allowed UI origin. The bridge only answers requests whose `Host` header is `localhost`, `127.0.0.1`, `::1` or `ADLC_API_HOST`; add others with `ADLC_ALLOWED_HOSTS` (comma-separated). The server reads `.env` using the existing minimal loader; shell environment values take precedence.
 
 The LLM choices are `mock`, `openai`, and `anthropic`. The tracker choices are `local`, `ado` (Azure DevOps), `jira`, `asana`, and `github` (GitHub Issues). Non-local tracker runs stay in dry-run mode unless **Create items in the live tracker** is selected and the additional live-write confirmation is checked. The UI displays planned work items separately from items sent to a live tracker. The Python bridge must remain running during a run: its approval wait is in-memory and runs cannot be resumed after a bridge restart.
 

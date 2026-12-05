@@ -373,3 +373,19 @@ def test_failed_live_push_is_rolled_back(monkeypatch, tmp_path):
     assert t.rollback() == [] and t.created == []
     assert [c[0] for c in calls if c[0] == "DELETE"] == ["DELETE", "DELETE"]
     assert calls[-2][1].endswith("/P-2?deleteSubtasks=true") and calls[-1][1].endswith("/P-1?deleteSubtasks=true")
+
+
+def test_bridge_rejects_unknown_host_header(monkeypatch):
+    from adlc import server
+
+    class H:
+        def __init__(self, host):
+            self.headers = {"Host": host}
+
+    monkeypatch.delenv("ADLC_ALLOWED_HOSTS", raising=False)
+    monkeypatch.setenv("ADLC_API_HOST", "127.0.0.1")
+    check = server.Handler._host_error
+    for ok in ("localhost:8765", "127.0.0.1:8765", "[::1]:8765", "localhost"):
+        assert check(H(ok)) is None, ok
+    for bad in ("evil.example:8765", "attacker.com", ""):
+        assert check(H(bad)) is not None, bad
