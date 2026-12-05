@@ -161,7 +161,17 @@ class Workflow:
             "work-items", "scrum_master", {"project": cfg.name, "intent": cfg.intent, "stories": stories},
             lambda o: f"Epic: {o['epic']['title']}\n" + "\n".join(f"  {t['id']} ({t['story']}) {t['title']}" for t in o["tasks"]),
         )
-        refs = self._push_work_items(plan, stories)
+        try:
+            refs = self._push_work_items(plan, stories)
+        except Exception as exc:
+            t = cfg.tracker
+            if t.created:
+                left = t.rollback()
+                self._audit("rollback", tracker=t.name, created=len(t.created) + len(left), not_undone=left)
+                note = (f"; rolled back the items already created in {t.name}" if not left
+                        else f"; could NOT undo these {t.name} items, remove them manually: {left}")
+                raise RuntimeError(f"Work-item creation failed: {exc}{note}") from exc
+            raise
 
         # CONSTRUCTION: scaffold + code + tests per story ("bolt")
         project = self.root / "project"

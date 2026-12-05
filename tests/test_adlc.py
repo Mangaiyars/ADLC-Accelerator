@@ -338,3 +338,38 @@ def test_bridge_rejects_cross_site_posts():
     assert check(H({"Content-Type": "application/json", "Origin": "https://evil.example"})) is not None
     assert check(H({"Content-Type": "application/json"})) is None
     assert check(H({"Content-Type": "application/json; charset=utf-8", "Origin": "http://localhost:3000"})) is None
+
+
+def test_failed_live_push_is_rolled_back(monkeypatch, tmp_path):
+    import io
+    import json
+    import urllib.request
+
+    calls = []
+
+    class R(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+    def fake(req, timeout=0):
+        calls.append((req.method, req.full_url))
+        if req.method == "POST":
+            if sum(c[0] == "POST" for c in calls) > 2:
+                raise RuntimeError("boom")
+            return R(json.dumps({"key": f"P-{len(calls)}"}).encode())
+        return R(b"")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    from adlc.trackers import Jira
+
+    t = Jira(dry_run=False)
+    t.create(WorkItem("epic", "E"))
+    t.create(WorkItem("story", "S"))
+    with pytest.raises(RuntimeError):
+        t.create(WorkItem("task", "T"))
+    assert t.rollback() == [] and t.created == []
+    assert [c[0] for c in calls if c[0] == "DELETE"] == ["DELETE", "DELETE"]
+    assert calls[-2][1].endswith("/P-2?deleteSubtasks=true") and calls[-1][1].endswith("/P-1?deleteSubtasks=true")

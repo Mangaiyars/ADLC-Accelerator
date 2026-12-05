@@ -45,6 +45,7 @@ class Tracker:
     def __init__(self, dry_run: bool = True):
         self.dry_run = dry_run
         self.requests: list[Request] = []
+        self.created: list[str] = []  # refs of items really created (live), for rollback
         self._n = 0
 
     def build(self, item: WorkItem) -> Request:
@@ -52,6 +53,25 @@ class Tracker:
 
     def ref_from(self, response: dict) -> str:
         raise NotImplementedError
+
+    def undo_request(self, ref: str) -> Request:
+        """Request that removes (or, where deletion is impossible, closes) a created item."""
+        raise NotImplementedError
+
+    def rollback(self) -> list[str]:
+        """Best-effort undo of every item created so far, newest first. Returns refs that could NOT be undone."""
+        failed = []
+        for ref in reversed(self.created):
+            try:
+                req = self.undo_request(ref)
+                data = json.dumps(req.body).encode() if req.body is not None else None
+                r = urllib.request.Request(req.url, data=data, headers=req.headers, method=req.method)
+                with urllib.request.urlopen(r, timeout=60):
+                    pass
+            except Exception:  # keep going; report what is left behind
+                failed.append(ref)
+        self.created = [r for r in self.created if r in failed]
+        return failed
 
     @staticmethod
     def text(item: WorkItem) -> str:
@@ -71,7 +91,9 @@ class Tracker:
         r = urllib.request.Request(req.url, data=data, headers=req.headers, method=req.method)
         try:
             with urllib.request.urlopen(r, timeout=60) as resp:
-                return self.ref_from(json.load(resp))
+                ref = self.ref_from(json.load(resp))
+            self.created.append(ref)
+            return ref
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")[:600]
             raise RuntimeError(f"{self.name} API {e.code} creating '{item.title}': {detail}") from e
@@ -209,6 +231,12 @@ class AzureDevOps(Tracker):
     def ref_from(self, response):
         return str(response["id"])
 
+    def undo_request(self, ref):
+        org, proj = _env("ADLC_ADO_ORG", "ORG"), _env("ADLC_ADO_PROJECT", "PROJECT")
+        pat = base64.b64encode(f":{_env('ADLC_ADO_PAT', 'PAT')}".encode()).decode()
+        return Request("DELETE", f"https://dev.azure.com/{org}/{urllib.parse.quote(proj)}/_apis/wit/workitems/{ref}?api-version=7.1",
+                       {"Authorization": f"Basic {pat}"})  # goes to the recycle bin (recoverable)
+
     def check(self) -> str:
         """Verify org/project/PAT with a read-only call. Returns a human-readable result."""
         if not self._creds():
@@ -259,6 +287,11 @@ class Jira(Tracker):
     def ref_from(self, response):
         return response["key"]
 
+    def undo_request(self, ref):
+        base = _env("JIRA_BASE_URL", "https://example.atlassian.net")
+        tok = base64.b64encode(f"{_env('JIRA_EMAIL', 'me@example.com')}:{_env('JIRA_TOKEN', 'TOKEN')}".encode()).decode()
+        return Request("DELETE", f"{base}/rest/api/3/issue/{ref}?deleteSubtasks=true", {"Authorization": f"Basic {tok}"})
+
 
 class Asana(Tracker):
     name = "asana"
@@ -276,6 +309,10 @@ class Asana(Tracker):
 
     def ref_from(self, response):
         return response["data"]["gid"]
+
+    def undo_request(self, ref):
+        return Request("DELETE", f"https://app.asana.com/api/1.0/tasks/{ref}",
+                       {"Authorization": f"Bearer {_env('ASANA_TOKEN', 'TOKEN')}"})
 
 
 class GitHubIssues(Tracker):
@@ -297,6 +334,14 @@ class GitHubIssues(Tracker):
 
     def ref_from(self, response):
         return str(response["number"])
+
+    def undo_request(self, ref):  # GitHub cannot delete issues via the REST API: close them instead
+        return Request(
+            "PATCH", f"https://api.github.com/repos/{_env('GITHUB_REPO', 'owner/repo')}/issues/{ref}",
+            {"Accept": "application/vnd.github+json", "Authorization": f"Bearer {_env('GITHUB_TOKEN', 'TOKEN')}",
+             "Content-Type": "application/json"},
+            {"state": "closed", "state_reason": "not_planned"},
+        )
 
 
 def get_tracker(name: str, out_dir: str | Path, live: bool = False) -> Tracker:
