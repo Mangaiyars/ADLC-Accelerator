@@ -9,3 +9,6 @@ node_modules/
 .next/
 tsconfig.tsbuildinfo
 /out/
+
+# Screen recordings (too large for GitHub)
+/demo/
