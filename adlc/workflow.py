@@ -6,9 +6,12 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import keyword
+import shutil
 import subprocess
 import sys
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -40,6 +43,7 @@ class Config:
     ask: Callable[[str], str] = input  # injectable for tests
     on_event: Callable[[dict], None] | None = None
     review: Callable[[str, dict, str], tuple[str, str]] | None = None
+    run_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
 
 @dataclass
@@ -54,12 +58,12 @@ class Result:
 class Workflow:
     def __init__(self, cfg: Config):
         self.cfg = cfg
-        self.root = Path(cfg.out_dir) / slugify(cfg.name, "-")
+        self.root = Path(cfg.out_dir) / slugify(cfg.name, "-") / cfg.run_id
         self.root.mkdir(parents=True, exist_ok=True)
         (self.root / "specs").mkdir(exist_ok=True)
         self.graph = KnowledgeGraph()
         pkg = slugify(cfg.name)
-        self.package = f"p_{pkg}" if pkg[0].isdigit() else pkg  # must be a valid Python identifier
+        self.package = f"p_{pkg}" if pkg[0].isdigit() or keyword.iskeyword(pkg) else pkg
 
     # -- governance --------------------------------------------------------------
     def _audit(self, event: str, **data):
@@ -88,7 +92,9 @@ class Workflow:
                 ans = {"approve": "yes", "revise": "no"}.get(decision.strip().lower(), decision.strip().lower())
             else:
                 print(f"\n=== {stage} (by {role}) ===\n{summary}")
-                ans = self.cfg.ask("Approve? [y]es / [n]o+feedback / [q]uit: ").strip().lower()
+                prompt = ("Approve? [y]es / [n]o+feedback / [q]uit: " if attempt < MAX_REVISIONS
+                          else "Approve? [y]es / [q]uit (no revisions remain): ")
+                ans = self.cfg.ask(prompt).strip().lower()
                 feedback = ""
             if ans in ("y", "yes", ""):
                 self._audit("gate", stage=stage, decision="approved")
@@ -99,6 +105,8 @@ class Workflow:
                 raise Rejected(stage)
             if not self.cfg.review:
                 feedback = self.cfg.ask("Feedback for the agent: ").strip()
+                while not feedback:
+                    feedback = self.cfg.ask("Please provide non-empty feedback: ").strip()
             self._audit("gate", stage=stage, decision="revise", feedback=feedback)
             self._emit("revision_requested", stage=stage, feedback=feedback, attempt=attempt + 1)
         raise Rejected(f"{stage}: too many revisions")
@@ -131,6 +139,8 @@ class Workflow:
             if s.get("req") not in g.nodes:
                 raise ValueError(f"Story {s.get('id')} references unknown requirement {s.get('req')!r}; "
                                  f"known: {sorted(n for n in g.nodes)}")
+            if s["id"] in g.nodes:
+                raise ValueError(f"Story ID {s['id']!r} conflicts with an existing requirement ID")
             md += [f"## {s['id']}: {s['title']}  _(→ {s['req']})_",
                    f"As a {s['as_a']}, I want {s['i_want']} so that {s['so_that']}.", ""]
             md += [f"- {a}" for a in s["acceptance"]] + [""]
@@ -161,6 +171,13 @@ class Workflow:
             "work-items", "scrum_master", {"project": cfg.name, "intent": cfg.intent, "stories": stories},
             lambda o: f"Epic: {o['epic']['title']}\n" + "\n".join(f"  {t['id']} ({t['story']}) {t['title']}" for t in o["tasks"]),
         )
+        story_ids = {s["id"] for s in stories}
+        plan_ids = [plan["epic"]["id"], *(t["id"] for t in plan["tasks"])]
+        if any(t["story"] not in story_ids for t in plan["tasks"]):
+            bad = sorted({t["story"] for t in plan["tasks"] if t["story"] not in story_ids})
+            raise ValueError(f"Work-item tasks reference unknown stories: {bad}")
+        if len(plan_ids) != len(set(plan_ids)) or set(plan_ids) & story_ids:
+            raise ValueError("Work-item epic and task IDs must be unique and distinct from story IDs")
         try:
             refs = self._push_work_items(plan, stories)
         except Exception as exc:
@@ -174,46 +191,76 @@ class Workflow:
                 raise RuntimeError(f"Work-item creation failed: {exc}{note}") from exc
             raise
 
-        # CONSTRUCTION: scaffold + code + tests per story ("bolt")
+        # CONSTRUCTION: generate code and tests with bounded reviewer revisions.
         project = self.root / "project"
         self._emit("stage_started", stage="construction")
-        scaffold(project, slugify(cfg.name, "-"), self.package)
         built: dict[str, dict] = {}
+        feedback = ""
+        for attempt in range(MAX_REVISIONS + 1):
+            if project.exists():
+                shutil.rmtree(project)
+            scaffold(project, slugify(cfg.name, "-"), self.package)
+            built = {}
+            for s in stories:
+                dev_payload = {"story": s, "package": self.package}
+                if feedback:
+                    dev_payload["reviewer_feedback"] = feedback
+                dev = AGENTS["developer"].run(cfg.llm, dev_payload)
+                self._audit("agent_call", stage="construction", role="developer", story=s["id"], attempt=attempt)
+                module = slugify(dev["module"])
+                if module[0].isdigit() or keyword.iskeyword(module):
+                    module = f"m_{module}"
+                base_module, suffix = module, 1
+                while any(b["module"] == module for b in built.values()):
+                    suffix += 1
+                    module = slugify(f"{base_module}_{suffix}")
+                qa_payload = {"story": s, "module": module, "package": self.package, "code": dev["code"]}
+                if feedback:
+                    qa_payload["reviewer_feedback"] = feedback
+                qa = AGENTS["qa"].run(cfg.llm, qa_payload)
+                self._audit("agent_call", stage="construction", role="qa", story=s["id"], attempt=attempt)
+                built[s["id"]] = {"module": module, "code": dev["code"], "test": qa["test_code"], "story": s}
+                self._write_story(project, built[s["id"]])
+            construction = {"modules": len(built), "stories": list(built)}
+            self._emit("stage_result", stage="construction", attempt=attempt + 1, output=construction)
+            if cfg.auto_approve:
+                self._audit("gate", stage="construction", decision="auto-approved")
+                break
+            self._emit("approval_required", stage="construction", attempt=attempt + 1,
+                       summary=f"Generated {len(built)} modules + tests. Verification executes this generated code.")
+            if cfg.review:
+                decision, feedback = cfg.review("construction", construction, "Run verification?")
+            else:
+                print(f"\n=== construction ===\nGenerated {len(built)} modules + tests in {project}")
+                decision = cfg.ask("Run verification? [y]es / [n]o+feedback / [q]uit: ").strip().lower()
+                feedback = cfg.ask("Feedback for code and tests: ").strip() if decision in ("n", "no") else ""
+                while decision in ("n", "no") and not feedback:
+                    feedback = cfg.ask("Please provide non-empty feedback: ").strip()
+            decision = decision.strip().lower()
+            if decision in ("q", "quit"):
+                self._audit("gate", stage="construction", decision="quit")
+                raise Rejected("construction")
+            if decision in ("n", "no", "revise"):
+                self._audit("gate", stage="construction", decision="revise", feedback=feedback)
+                self._emit("revision_requested", stage="construction", feedback=feedback, attempt=attempt + 1)
+                if attempt < MAX_REVISIONS:
+                    continue
+                raise Rejected("construction: too many revisions")
+            self._audit("gate", stage="construction", decision="approved")
+            self._emit("stage_approved", stage="construction")
+            break
         for s in stories:
-            dev = AGENTS["developer"].run(cfg.llm, {"story": s, "package": self.package})
-            self._audit("agent_call", stage="construction", role="developer", story=s["id"])
-            module = slugify(dev["module"])
-            if module[0].isdigit():
-                module = f"m_{module}"
-            if any(b["module"] == module for b in built.values()):  # two stories must not share a file
-                module = slugify(f"{module}_{s['id']}")
-            qa = AGENTS["qa"].run(
-                cfg.llm, {"story": s, "module": module, "package": self.package, "code": dev["code"]}
-            )  # QA sees the code, so it cannot test things that do not exist
-            self._audit("agent_call", stage="construction", role="qa", story=s["id"])
-            built[s["id"]] = {"module": module, "code": dev["code"], "test": qa["test_code"], "story": s}
-            self._write_story(project, built[s["id"]])
+            module = built[s["id"]]["module"]
             code_id, test_id = f"CODE:{module}", f"TEST:{module}"
             g.add_node(code_id, "code", path=f"src/{self.package}/{module}.py")
             g.add_node(test_id, "test", path=f"tests/test_{module}.py", passed=None)
             g.add_edge(s["id"], "realized_by", code_id)
             g.add_edge(s["id"], "verified_by", test_id)
-        if not cfg.auto_approve:
-            self._emit("stage_result", stage="construction", output={"modules": len(built), "stories": list(built)})
-            self._emit("approval_required", stage="construction", summary=f"Generated {len(built)} modules + tests")
-            if cfg.review:
-                decision, _ = cfg.review("construction", {"modules": len(built), "stories": list(built)}, "Run verification?")
-            else:
-                print(f"\n=== construction ===\nGenerated {len(built)} modules + tests in {project}")
-                decision = cfg.ask("Run verification? [y/n]: ")
-            if decision.strip().lower() in ("n", "no", "q", "quit"):
-                raise Rejected("construction")
-            self._emit("stage_approved", stage="construction")
-        self._audit("gate", stage="construction", decision="approved" if not cfg.auto_approve else "auto-approved")
 
         # VERIFY: run each story's tests; repair failing stories (bounded), always audited
         self._emit("stage_started", stage="verification")
         passed, output = self._verify(project, built, g)
+        self._emit("stage_result", stage="verification", output={"tests_passed": passed, "test_output": output})
 
         g.save(self.root / "graph.json")
         (self.root / "TRACEABILITY.md").write_text(g.to_markdown(), encoding="utf-8")
@@ -282,7 +329,9 @@ class Workflow:
             )
             by_story[s["id"]] = refs[s["id"]]
         for task in plan["tasks"]:
-            parent = by_story.get(task["story"], refs[epic["id"]])
+            if task["story"] not in by_story:
+                raise ValueError(f"Task {task['id']} references unknown story {task['story']!r}")
+            parent = by_story[task["story"]]
             refs[task["id"]] = t.create(WorkItem("task", task["title"], "", parent))
             if task["story"] in self.graph.nodes:
                 self.graph.add_node(task["id"], "task", title=task["title"], ref=refs[task["id"]])

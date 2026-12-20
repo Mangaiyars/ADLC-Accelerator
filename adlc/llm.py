@@ -46,7 +46,7 @@ class AnthropicLLM(LLM):
     name = "anthropic"
 
     def __init__(self, model: str | None = None, api_key: str | None = None):
-        self.model = model or os.getenv("ADLC_MODEL", "claude-sonnet-5-5")
+        self.model = model or os.getenv("ADLC_MODEL") or "claude-sonnet-5-5"
         self.api_key = api_key or os.environ["ANTHROPIC_API_KEY"]
 
     def complete(self, role, system, prompt, context="", payload=None) -> str:
@@ -84,7 +84,7 @@ class OpenAILLM(LLM):
     name = "openai"
 
     def __init__(self, model: str | None = None, api_key: str | None = None):
-        self.model = model or os.getenv("ADLC_MODEL", "gpt-4.1")
+        self.model = model or os.getenv("ADLC_MODEL") or "gpt-4.1"
         self.api_key = api_key or os.environ["OPENAI_API_KEY"]
         self.base = os.getenv("ADLC_OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
         self.json_mode = os.getenv("ADLC_OPENAI_JSON_MODE", "1") != "0"

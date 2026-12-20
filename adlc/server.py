@@ -15,10 +15,10 @@ from .graph import KnowledgeGraph
 from .llm import get_llm, slugify
 from .rag import KnowledgeBase
 from .trackers import get_tracker
-from .workflow import Config, Rejected, Workflow
+from .workflow import MAX_REVISIONS, Config, Rejected, Workflow
 
 OUT = Path(os.getenv("ADLC_OUT", "out")).resolve()
-RUNS: dict[str, dict] = {}
+RUNS: dict[str, "Run"] = {}
 LOCK = threading.RLock()
 STAGES = {"requirements", "stories", "design", "work-items", "construction"}
 
@@ -36,9 +36,28 @@ class Run:
         self.error: str | None = None
         self.result: dict = {}
 
+    def _persist(self):
+        """Store a local recovery record so server restarts do not erase run history."""
+        folder = OUT / ".runs"
+        folder.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "id": self.id, "data": self.data, "events": self.events[-200:], "status": self.status,
+            "pending": self.pending, "answer": self.answer, "root": str(self.root) if self.root else None,
+            "error": self.error, "result": self.result,
+        }
+        target = folder / f"{self.id}.json"
+        temp = folder / f"{self.id}.tmp"
+        temp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        temp.replace(target)
+
+    def _delete_persisted(self):
+        (OUT / ".runs" / f"{self.id}.json").unlink(missing_ok=True)
+
     def emit(self, event: dict):
         with self.lock:
             self.events.append(event)
+            if len(self.events) > 200:
+                self.events = self.events[-200:]
             if event["type"] == "approval_required":
                 self.status = "waiting_approval"
                 self.pending = event
@@ -47,13 +66,18 @@ class Run:
             elif event["type"] == "run_completed":
                 self.status = "completed"
                 self.result = {k: v for k, v in event.items() if k != "type"}
+            self._persist()
             self.lock.notify_all()
 
     def review(self, stage: str, output: dict, summary: str) -> tuple[str, str]:
         if stage in STAGES:
             with self.lock:
-                self.pending = {"type": "approval_required", "stage": stage, "summary": summary, "output": output}
+                attempt = next((e.get("attempt", 1) for e in reversed(self.events)
+                                if e.get("type") == "stage_result" and e.get("stage") == stage), 1)
+                self.pending = {"type": "approval_required", "stage": stage, "summary": summary,
+                                "output": output, "attempt": attempt}
                 self.status = "waiting_approval"
+                self._persist()
                 self.lock.notify_all()
                 while self.answer is None:
                     self.lock.wait()
@@ -68,7 +92,8 @@ class Run:
         with self.lock:
             return {"id": self.id, "status": self.status, "events": self.events[-100:],
                     "pending": self.pending, "result": self.result, "error": self.error,
-                    "outDir": str(self.root) if self.root else None}
+                    "outDir": str(self.root) if self.root else None,
+                    "config": {"tracker": self.data.get("tracker"), "live": bool(self.data.get("live"))}}
 
 
 def _start(run: Run):
@@ -91,12 +116,13 @@ def _start(run: Run):
             raise ValueError("Local work items are written to the run output and do not use live mode.")
         run.status = "running"
         run.emit({"type": "stage_started", "stage": "inception"})
-        root = OUT / slugify(name, "-")
+        root = OUT / slugify(name, "-") / run.id
         run.root = root
+        run._persist()
         tracker = get_tracker(tracker_name, root, live=live)
         cfg = Config(name=name, intent=intent, out_dir=OUT, llm=get_llm(llm_name), tracker=tracker,
                      knowledge=KnowledgeBase.from_dir(Path(os.getenv("ADLC_KNOWLEDGE", str(DEFAULT_KB)))),
-                     review=run.review, on_event=run.emit)
+                     review=run.review, on_event=run.emit, run_id=run.id)
         result = Workflow(cfg).run()
         run.root = result.out_dir
         if run.status not in ("completed", "stopped"):
@@ -112,6 +138,8 @@ def _start(run: Run):
 
 
 def _validate_start(body: dict) -> str | None:
+    if not isinstance(body, dict):
+        return "Request body must be a JSON object."
     if not isinstance(body.get("name"), str) or not body["name"].strip() or len(body["name"]) > 100:
         return "Enter a project name (1–100 characters)."
     if not isinstance(body.get("intent"), str) or not body["intent"].strip() or len(body["intent"]) > 30000:
@@ -141,6 +169,35 @@ def _validate_start(body: dict) -> str | None:
         if missing:
             return f"Set tracker credentials in the server environment or .env: {', '.join(missing)}."
     return None
+
+
+def _restore_runs():
+    """Restore prior snapshots; mark nonterminal runs interrupted instead of silently losing them."""
+    folder = OUT / ".runs"
+    if not folder.is_dir():
+        return
+    for record in sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime):
+        try:
+            saved = json.loads(record.read_text(encoding="utf-8"))
+            run = Run(saved["data"])
+            run.id = saved["id"]
+            run.events = saved.get("events", [])[-200:]
+            run.status = saved.get("status", "failed")
+            run.pending = saved.get("pending")
+            answer = saved.get("answer")
+            run.answer = tuple(answer) if answer else None
+            run.root = Path(saved["root"]) if saved.get("root") else None
+            run.error = saved.get("error")
+            run.result = saved.get("result", {})
+            if run.status in {"queued", "running", "waiting_approval"}:
+                run.status = "failed"
+                run.pending = None
+                run.error = "The bridge restarted before this run finished; the run was interrupted and cannot resume."
+                run.events.append({"type": "run_failed", "error": run.error})
+            RUNS[run.id] = run
+            run._persist()
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
 
 
 def _artifact_path(root: Path, relative: str) -> Path:
@@ -196,10 +253,19 @@ class Handler(BaseHTTPRequestHandler):
         return None
 
     def _body(self):
-        length = int(self.headers.get("Content-Length", 0) or 0)
-        if length > 1_000_000:
+        try:
+            length = int(self.headers.get("Content-Length", 0) or 0)
+        except ValueError as exc:
+            raise ValueError("Invalid Content-Length.") from exc
+        if length < 0 or length > 1_000_000:
             raise ValueError("Request body too large.")
-        return json.loads(self.rfile.read(length) or b"{}")
+        try:
+            value = json.loads(self.rfile.read(length) or b"{}")
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError("Request body must contain valid JSON.") from exc
+        if not isinstance(value, dict):
+            raise ValueError("Request body must be a JSON object.")
+        return value
 
     def do_POST(self):
         path = urlparse(self.path).path.strip("/").split("/")
@@ -215,6 +281,12 @@ class Handler(BaseHTTPRequestHandler):
                 run = Run(body)
                 with LOCK:
                     RUNS[run.id] = run
+                    for old_id, old_run in list(RUNS.items()):
+                        if len(RUNS) <= 100:
+                            break
+                        if old_id != run.id and old_run.status in {"completed", "failed", "stopped"}:
+                            old_run._delete_persisted()
+                            del RUNS[old_id]
                 threading.Thread(target=_start, args=(run,), daemon=True).start()
                 return self._json(202, run.snapshot())
             if len(path) == 4 and path[:2] == ["api", "runs"] and path[3] == "action":
@@ -226,14 +298,17 @@ class Handler(BaseHTTPRequestHandler):
                     if not run.pending:
                         return self._json(409, {"error": "There is no approval waiting for this run."})
                     stage = run.pending.get("stage")
-                    allowed = {"approve", "quit"} if stage == "construction" else {"approve", "revise", "quit"}
+                    allowed = {"approve", "revise", "quit"}
                     if decision not in allowed:
                         return self._json(400, {"error": f"Unsupported decision for {stage}."})
+                    if decision == "revise" and run.pending.get("attempt", 1) > MAX_REVISIONS:
+                        return self._json(409, {"error": "No revisions remain for this stage. Approve it or quit."})
                     if decision == "revise" and (not isinstance(feedback, str) or not feedback.strip() or len(feedback) > 4000):
                         return self._json(400, {"error": "Provide revision feedback (maximum 4,000 characters)."})
                     run.answer = (decision, feedback.strip() if isinstance(feedback, str) else "")
                     run.pending = None
                     run.status = "running"
+                    run._persist()
                     run.lock.notify_all()
                 return self._json(200, run.snapshot())
             return self._json(404, {"error": "Unknown endpoint."})
@@ -297,6 +372,7 @@ def main():
     address = os.getenv("ADLC_API_HOST", "127.0.0.1")
     port = int(os.getenv("ADLC_API_PORT", "8765"))
     OUT.mkdir(parents=True, exist_ok=True)
+    _restore_runs()
     print(f"ADLC API listening on http://{address}:{port} (output: {OUT})")
     ThreadingHTTPServer((address, port), Handler).serve_forever()
 

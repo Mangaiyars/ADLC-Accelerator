@@ -14,7 +14,7 @@ python -m adlc run --name "Claims Portal" \
 python -m adlc run --name "Claims Portal" --intent "..."
 
 # real model: OpenAI
-export OPENAI_API_KEY=...      # and ADLC_MODEL=<a model on your account>; default gpt-4.1
+export OPENAI_API_KEY=...      # and ADLC_MODEL=<a model on your account>; default gpt-4.1 if unset or blank
 python -m adlc run --llm openai --name "Claims Portal" --intent "..."
 # (Anthropic also supported: --llm anthropic with ANTHROPIC_API_KEY)
 
@@ -23,8 +23,8 @@ python -m adlc run --tracker jira --name ... --intent ...          # dry-run
 python -m adlc run --tracker jira --live --name ... --intent ...   # real calls
 
 # traceability / impact analysis
-python -m adlc trace out/claims-portal
-python -m adlc trace out/claims-portal --node REQ-2
+python -m adlc trace out/claims-portal/REPLACE_WITH_RUN_ID
+python -m adlc trace out/claims-portal/REPLACE_WITH_RUN_ID --node REQ-2
 
 pip install pytest && pytest -q
 ```
@@ -49,9 +49,15 @@ python -m adlc.server
 npm run dev
 ```
 
-Open <http://localhost:3000>. The Python bridge listens on `127.0.0.1:8765`; configure `ADLC_API_HOST`, `ADLC_API_PORT`, and `ADLC_OUT` to change its bind address, port, or artifact output directory. Set `ADLC_API_URL` for Next.js when the bridge uses a different address. `ADLC_UI_ORIGIN` changes the bridge's allowed UI origin. The bridge only answers requests whose `Host` header is `localhost`, `127.0.0.1`, `::1` or `ADLC_API_HOST`; add others with `ADLC_ALLOWED_HOSTS` (comma-separated). The server reads `.env` using the existing minimal loader; shell environment values take precedence.
+Open <http://localhost:3000>. The Python bridge listens on `127.0.0.1:8765`; configure `ADLC_API_HOST`, `ADLC_API_PORT`, and `ADLC_OUT` to change its bind address, port, or artifact output directory. Each run is isolated under `out/<name>/<run-id>` so repeated and concurrent runs do not overwrite one another. Set `ADLC_API_URL` for Next.js when the bridge uses a different address. `ADLC_UI_ORIGIN` changes the bridge's allowed UI origin. The bridge only answers requests whose `Host` header is `localhost`, `127.0.0.1`, `::1` or `ADLC_API_HOST`; add others with `ADLC_ALLOWED_HOSTS` (comma-separated). The server reads `.env` using the existing minimal loader; shell environment values take precedence.
 
-The LLM choices are `mock`, `openai`, and `anthropic`. The tracker choices are `local`, `ado` (Azure DevOps), `jira`, `asana`, and `github` (GitHub Issues). Non-local tracker runs stay in dry-run mode unless **Create items in the live tracker** is selected and the additional live-write confirmation is checked. The UI displays planned work items separately from items sent to a live tracker. The Python bridge must remain running during a run: its approval wait is in-memory and runs cannot be resumed after a bridge restart.
+### Claims Portal demo
+
+Open <http://localhost:3000/claims> to use the local claims demo (use the port printed by Next.js if 3000 is occupied). It supports claim submission with receipt and policy validation, employee status tracking, manager and department review, senior approval, payout status, and an audit/notification timeline. Claims and receipt files persist in the current browser profile using IndexedDB.
+
+This is a single-browser demo: role switching simulates roles and is not authentication or server-side role-based access control. It does not encrypt receipt data, send email, or implement six-month archival. Do not enter real employee or financial data. Production use requires authenticated identities, server-side authorization, encrypted storage and transport, notification delivery, and a retention service.
+
+The LLM choices are `mock`, `openai`, and `anthropic`. The tracker choices are `local`, `ado` (Azure DevOps), `jira`, `asana`, and `github` (GitHub Issues). Non-local tracker runs stay in dry-run mode unless **Create items in the live tracker** is selected and the additional live-write confirmation is checked. The UI displays planned work items separately from items sent to a live tracker. Generated code is executed during verification after you approve construction; review the generated project before approving. Run snapshots and the last run ID are stored locally. If the bridge restarts during an active run, it restores that run as interrupted; it cannot resume the approval wait.
 
 To build the UI and run its focused UI checks:
 
@@ -60,12 +66,14 @@ npm run build
 npm test
 ```
 
-The Python bridge and workflow integration tests are included in `pytest -q`.
+The Python bridge and workflow integration tests are included in `pytest -q`, which collects only `tests/`. Generated projects under `out/` keep their own tests; run `pytest -q` inside a generated `project/` folder to check one.
 
-### Azure DevOps (recommended path)
+### Azure DevOps Agile (recommended process)
+
+Use an **Agile** Azure DevOps project for this workflow. Its native hierarchy maps directly to the generated work: **Epic → User Story → Task**. Agile User Stories also have a dedicated Acceptance Criteria field, so generated Given/When/Then criteria remain structured in ADO. Scrum can be auto-detected and maps to Epic → Product Backlog Item → Task; Basic and CMMI use different story types and are less direct fits for the agent's story output. The adapter checks the project's actual work item types before live writes and stops if they do not match the configured process.
 
 ```bash
-cp .env.example .env            # fill ADLC_ADO_ORG, ADLC_ADO_PROJECT, ADLC_ADO_PAT, ADLC_ADO_PROCESS
+cp .env.example .env            # fill ADLC_ADO_ORG, ADLC_ADO_PROJECT, ADLC_ADO_PAT; keep ADLC_ADO_PROCESS=agile
 python -m adlc ado-check        # read-only check of org / project / PAT
 python -m adlc run --tracker ado --name "Claims Portal" --intent "..."        # dry-run: see requests
 python -m adlc run --tracker ado --live --name "Claims Portal" --intent "..." # creates Epic > Stories > Tasks
@@ -81,7 +89,7 @@ Tracker credentials (env vars): ADO `ADLC_ADO_ORG, ADLC_ADO_PROJECT, ADLC_ADO_PA
 |---|---|---|
 | AI-DLC phases and approval gates | `adlc/workflow.py` | Add Operations phase, Jira/ADO status sync |
 | Agent personas (BMAD-style) | `adlc/agents.py` | Add Test Architect, UX, Security reviewer |
-| Spec-driven artifacts | `out/<name>/specs/*.md` | Adopt Spec Kit / Kiro templates per client |
+| Spec-driven artifacts | `out/<name>/<run-id>/specs/*.md` | Adopt Spec Kit / Kiro templates per client |
 | RAG | `adlc/rag.py` (BM25) | pgvector, OpenSearch, Azure AI Search, Vertex Search |
 | Knowledge graph | `adlc/graph.py` (JSON) | Neo4j, Neptune, Cosmos Gremlin; add code-graph ingestion |
 | Project generation | `adlc/scaffold.py` | Per-client golden-path templates |

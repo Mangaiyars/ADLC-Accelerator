@@ -23,11 +23,11 @@ Turns a plain-language statement of intent into specs, work items, generated cod
 ## Use it
 
 ```bash
-# Run (outputs go to out/<name>/)
+# Run (outputs go to out/<name>/<run-id>/)
 python -m adlc run --name "Claims Portal" --intent "..." [--llm openai] [--tracker ado] [--live] [--auto-approve]
 
 # Traceability / impact analysis
-python -m adlc trace out/claims-portal [--node REQ-1]
+python -m adlc trace out/claims-portal/REPLACE_WITH_RUN_ID [--node REQ-1]
 
 # Check Azure DevOps credentials (read-only)
 python -m adlc ado-check
@@ -46,4 +46,9 @@ npm install; npm run dev
 
 - The `mock` model writes placeholder code. Real quality needs a real model.
 - Tracker adapters are tested by request shape only. Try `--live` on a sandbox project first.
-- Web UI runs live in memory only. They are lost if the server restarts.
+- The bridge stores run snapshots locally and the UI restores the last run after a page refresh. If the bridge restarts during an active run, it marks that run interrupted; approval waits cannot resume.
+- Generated Python code and tests run with the current user's permissions after construction is approved; inspect the generated files before approving verification.
+
+## Azure DevOps process
+
+Use the Agile process template: the adapter creates an Epic, User Stories with acceptance criteria in the dedicated field, and Tasks linked under each story. Live writes are preflighted against the configured project's actual work item types.

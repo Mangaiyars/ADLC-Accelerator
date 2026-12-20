@@ -22,10 +22,68 @@ class Agent:
         err: Exception | None = None
         for _ in range(2):  # one retry on a malformed / truncated reply
             try:
-                return extract_json(llm.complete(self.role, self.system, prompt, context, payload))
+                result = extract_json(llm.complete(self.role, self.system, prompt, context, payload))
+                self._validate(result, payload)
+                return result
             except ValueError as e:  # includes json.JSONDecodeError
                 err = e
         raise ValueError(f"{self.role}: model returned invalid JSON twice ({err})")
+
+    def _validate(self, result: dict, payload: dict) -> None:
+        """Reject structurally incomplete model output before it reaches the workflow."""
+        def require_list(key: str, fields: tuple[str, ...]) -> list[dict]:
+            value = result.get(key)
+            if not isinstance(value, list) or not value:
+                raise ValueError(f"{self.role}: '{key}' must be a non-empty list")
+            for i, item in enumerate(value):
+                if not isinstance(item, dict) or any(not isinstance(item.get(field), str) or not item[field].strip()
+                                                     for field in fields):
+                    raise ValueError(f"{self.role}: '{key}[{i}]' is missing required text fields")
+            return value
+
+        if self.role == "analyst":
+            items = require_list("requirements", ("id", "title", "text", "priority"))
+            ids = [r["id"] for r in items]
+            if len(ids) != len(set(ids)) or any(r["priority"] not in {"must", "should", "could"} for r in items):
+                raise ValueError("analyst: requirement IDs must be unique and priorities must be must/should/could")
+        elif self.role == "pm":
+            items = require_list("stories", ("id", "req", "title", "as_a", "i_want", "so_that"))
+            if any(not isinstance(s.get("acceptance"), list) or not s["acceptance"] or
+                   any(not isinstance(a, str) or not a.strip() for a in s["acceptance"]) for s in items):
+                raise ValueError("pm: each story must have non-empty string acceptance criteria")
+            if len({s["id"] for s in items}) != len(items):
+                raise ValueError("pm: story IDs must be unique")
+            known = {r.get("id") for r in payload.get("requirements", []) if isinstance(r, dict)}
+            if any(s["req"] not in known for s in items):
+                raise ValueError("pm: every story must reference a supplied requirement")
+        elif self.role == "architect":
+            if not isinstance(result.get("design_md"), str) or not result["design_md"].strip() or not isinstance(result.get("components"), list):
+                raise ValueError("architect: design_md and components are required")
+            for c in result["components"]:
+                if not isinstance(c, dict) or not all(isinstance(c.get(k), str) and c[k].strip() for k in ("name", "req")):
+                    raise ValueError("architect: every component needs a name and requirement ID")
+            known = {r.get("id") for r in payload.get("requirements", []) if isinstance(r, dict)}
+            if any(c["req"] not in known for c in result["components"]):
+                raise ValueError("architect: every component must reference a supplied requirement")
+        elif self.role == "scrum_master":
+            epic = result.get("epic")
+            if not isinstance(epic, dict) or any(not isinstance(epic.get(k), str) or not epic[k].strip() for k in ("id", "title")):
+                raise ValueError("scrum_master: epic needs an ID and title")
+            tasks = require_list("tasks", ("id", "story", "title"))
+            if len({t["id"] for t in tasks}) != len(tasks):
+                raise ValueError("scrum_master: task IDs must be unique")
+            known = {s.get("id") for s in payload.get("stories", []) if isinstance(s, dict)}
+            if any(t["story"] not in known for t in tasks):
+                raise ValueError("scrum_master: every task must reference a supplied story")
+        elif self.role == "developer":
+            if any(not isinstance(result.get(k), str) or not result[k].strip() for k in ("module", "code")):
+                raise ValueError("developer: module and code are required")
+        elif self.role == "qa":
+            if not isinstance(result.get("test_code"), str) or not result["test_code"].strip():
+                raise ValueError("qa: test_code is required")
+        elif self.role == "fixer":
+            if any(not isinstance(result.get(k), str) or not result[k].strip() for k in ("code", "test_code")):
+                raise ValueError("fixer: corrected code and test_code are required")
 
 
 COMMON = (

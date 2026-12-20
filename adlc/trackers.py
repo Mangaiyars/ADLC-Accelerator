@@ -148,7 +148,9 @@ class AzureDevOps(Tracker):
         super().__init__(dry_run)
         self._detected: str | None = None
         self._type_names: list[str] | None = None
-        if not dry_run and self._creds():
+        if not dry_run and not self._creds():
+            raise RuntimeError("Live Azure DevOps writes require ADLC_ADO_ORG, ADLC_ADO_PROJECT, and ADLC_ADO_PAT.")
+        if not dry_run:
             self._preflight()
 
     @staticmethod
@@ -167,16 +169,26 @@ class AzureDevOps(Tracker):
         """Detect the project's process template; fail before creating anything if the config contradicts it."""
         try:
             self._type_names = names = self._fetch_types()
-        except (urllib.error.URLError, KeyError, ValueError):
-            return  # cannot verify; fall back to configured/default types
+        except (urllib.error.URLError, KeyError, ValueError) as exc:
+            raise RuntimeError(f"Could not detect the Azure DevOps project process; refusing live writes: {exc}") from exc
         self._detected = next((p for t, p in self.DETECT if t in names), None)
         forced = _env("ADLC_ADO_PROCESS", "").lower()
+        if forced and forced not in self.PROCESS:
+            raise ValueError(f"ADLC_ADO_PROCESS must be one of {sorted(self.PROCESS)}")
         if forced in self.PROCESS and self.PROCESS[forced][0] not in names:
             raise RuntimeError(
                 f"ADLC_ADO_PROCESS={forced} needs work item type '{self.PROCESS[forced][0]}', which this project "
                 f"does not have (found: {', '.join(names)}). Unset it to auto-detect"
                 f"{f' (detected: {self._detected})' if self._detected else ''}."
             )
+        chosen = forced or self._detected
+        if not chosen:
+            raise RuntimeError(f"Could not detect an Azure DevOps process template from: {', '.join(names)}")
+        story_type, _ = self.PROCESS[chosen]
+        epic_type = _env("ADLC_ADO_EPIC_TYPE", "Epic")
+        missing = [t for t in (epic_type, story_type, "Task") if t not in names]
+        if missing:
+            raise RuntimeError(f"Azure DevOps project is missing required work item type(s): {', '.join(missing)}")
 
     def _types(self):
         proc = (_env("ADLC_ADO_PROCESS", "") or self._detected or "agile").lower()
@@ -329,7 +341,8 @@ class GitHubIssues(Tracker):
                 "Authorization": f"Bearer {_env('GITHUB_TOKEN', 'TOKEN')}",
                 "Content-Type": "application/json",
             },
-            {"title": f"[{item.kind}] {item.title}", "body": body, "labels": item.labels + [item.kind]},
+            # GitHub rejects absent labels; keep traceability in the body unless a future adapter provisions labels.
+            {"title": f"[{item.kind}] {item.title}", "body": body},
         )
 
     def ref_from(self, response):

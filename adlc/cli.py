@@ -10,6 +10,7 @@ from .llm import get_llm, slugify
 from .rag import KnowledgeBase
 import os
 import re
+import uuid
 
 from .trackers import AzureDevOps, get_tracker
 from .workflow import Config, Rejected, Workflow
@@ -73,7 +74,8 @@ def main(argv=None) -> int:
         ap.error("the intent looks like a placeholder; describe what to build in a real sentence, e.g. "
                  "--intent \"A claims portal where customers can register, track claims and upload documents\"")
     out = Path(a.out)
-    run_dir = out / slugify(a.name, "-")  # same folder the Workflow uses
+    run_id = uuid.uuid4().hex
+    run_dir = out / slugify(a.name, "-") / run_id
     cfg = Config(
         name=a.name,
         intent=intent.strip(),
@@ -82,6 +84,7 @@ def main(argv=None) -> int:
         tracker=get_tracker(a.tracker, run_dir, live=a.live),
         knowledge=KnowledgeBase.from_dir(a.knowledge),
         auto_approve=a.auto_approve,
+        run_id=run_id,
     )
     cfg.out_dir.mkdir(parents=True, exist_ok=True)
     run_dir.mkdir(parents=True, exist_ok=True)

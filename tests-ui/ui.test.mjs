@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 
 const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
 const bridge = await readFile(new URL("../app/api/[...path]/route.ts", import.meta.url), "utf8");
+const claims = await readFile(new URL("../app/claims/page.tsx", import.meta.url), "utf8");
 
 test("UI offers the supported model and tracker names", () => {
   for (const value of ["mock", "openai", "anthropic", "local", "ado", "jira", "asana", "github"]) assert.ok(page.includes(`value="${value}"`), value);
@@ -20,4 +21,22 @@ test("UI presents all workflow phases and run artifact inspection", () => {
 test("Next API bridge keeps the backend URL on the server", () => {
   assert.ok(bridge.includes("process.env.ADLC_API_URL"));
   assert.ok(bridge.includes("ADLC Python bridge is unavailable"));
+});
+
+test("Claims demo exposes employee submission and all reviewer roles", () => {
+  for (const phrase of ["Submit a claim", "Reporting Manager", "Department Validation", "Senior Approval", "My approved claims"]) {
+    assert.ok(claims.includes(phrase), phrase);
+  }
+});
+
+test("Claims demo enforces receipt and monthly reimbursement limits", () => {
+  for (const phrase of ["MAX_FILE_SIZE = 2 * 1024 * 1024", "ALLOWED_EXTENSIONS", "monthlyTotal + value > 1500", "A rejection reason is required"]) {
+    assert.ok(claims.includes(phrase), phrase);
+  }
+});
+
+test("Claims demo persists local audit entries and states its prototype security limits", () => {
+  for (const phrase of ["indexedDB.open", "history:", "Audit trail & notifications", "not authenticated, encrypted, email-enabled"]) {
+    assert.ok(claims.includes(phrase), phrase);
+  }
 });

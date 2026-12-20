@@ -1,9 +1,10 @@
+import json
 from pathlib import Path
 
 import pytest
 
 from adlc.graph import KnowledgeGraph
-from adlc.llm import MockLLM, extract_json
+from adlc.llm import AnthropicLLM, MockLLM, OpenAILLM, extract_json
 from adlc.rag import KnowledgeBase
 from adlc.trackers import Asana, AzureDevOps, GitHubIssues, Jira, LocalTracker, WorkItem
 from adlc.workflow import Config, Rejected, Workflow
@@ -143,9 +144,23 @@ def test_gate_revision_then_approval(tmp_path):
         seen.append(prompt)
         return next(answers)
 
-    Workflow(_cfg(tmp_path, ask=ask)).run()
-    audit = (tmp_path / "claims-portal" / "audit.jsonl").read_text()
+    res = Workflow(_cfg(tmp_path, ask=ask)).run()
+    audit = (res.out_dir / "audit.jsonl").read_text()
     assert '"decision": "revise"' in audit and "make it stricter" in audit
+
+
+@pytest.mark.parametrize("auto,decision", [(True, "auto-approved"), (False, "approved")])
+def test_construction_approval_is_audited_once(tmp_path, auto, decision):
+    res = Workflow(_cfg(tmp_path, auto_approve=auto, ask=lambda _: "y")).run()
+    events = [json.loads(line) for line in (res.out_dir / "audit.jsonl").read_text(encoding="utf-8").splitlines()]
+    gates = [e["decision"] for e in events if e["event"] == "gate" and e["stage"] == "construction"]
+    assert gates == [decision]
+
+
+@pytest.mark.parametrize("cls,default", [(OpenAILLM, "gpt-4.1"), (AnthropicLLM, "claude-sonnet-5-5")])
+def test_blank_model_setting_uses_default(monkeypatch, cls, default):
+    monkeypatch.setenv("ADLC_MODEL", "")  # .env.example ships with ADLC_MODEL blank
+    assert cls(api_key="test").model == default
 
 
 def test_gate_quit_stops_pipeline(tmp_path):
