@@ -119,7 +119,7 @@ def _start(run: Run):
         root = OUT / slugify(name, "-") / run.id
         run.root = root
         run._persist()
-        tracker = get_tracker(tracker_name, root, live=live)
+        tracker = get_tracker(tracker_name, root, live=live, project_name=name)
         cfg = Config(name=name, intent=intent, out_dir=OUT, llm=get_llm(llm_name), tracker=tracker,
                      knowledge=KnowledgeBase.from_dir(Path(os.getenv("ADLC_KNOWLEDGE", str(DEFAULT_KB)))),
                      review=run.review, on_event=run.emit, run_id=run.id)
@@ -161,7 +161,7 @@ def _validate_start(body: dict) -> str | None:
     if body.get("llm") == "anthropic" and not os.getenv("ANTHROPIC_API_KEY"):
         return "Set ANTHROPIC_API_KEY in the server environment or .env before choosing Anthropic."
     if body.get("live"):
-        required = {"ado": ("ADLC_ADO_ORG", "ADLC_ADO_PROJECT", "ADLC_ADO_PAT"),
+        required = {"ado": ("ADLC_ADO_ORG", "ADLC_ADO_PAT"),
                     "jira": ("JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_TOKEN", "JIRA_PROJECT"),
                     "asana": ("ASANA_TOKEN", "ASANA_PROJECT_GID"),
                     "github": ("GITHUB_TOKEN", "GITHUB_REPO")}[body["tracker"]]

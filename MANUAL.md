@@ -51,4 +51,6 @@ npm install; npm run dev
 
 ## Azure DevOps process
 
+A live run creates the project if it does not exist, after the Work items approval. The PAT then also needs Project and Team: Read, write, & manage.
+
 Use the Agile process template: the adapter creates an Epic, User Stories with acceptance criteria in the dedicated field, and Tasks linked under each story. Live writes are preflighted against the configured project's actual work item types.

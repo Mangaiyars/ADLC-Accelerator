@@ -73,11 +73,13 @@ The Python bridge and workflow integration tests are included in `pytest -q`, wh
 Use an **Agile** Azure DevOps project for this workflow. Its native hierarchy maps directly to the generated work: **Epic → User Story → Task**. Agile User Stories also have a dedicated Acceptance Criteria field, so generated Given/When/Then criteria remain structured in ADO. Scrum can be auto-detected and maps to Epic → Product Backlog Item → Task; Basic and CMMI use different story types and are less direct fits for the agent's story output. The adapter checks the project's actual work item types before live writes and stops if they do not match the configured process.
 
 ```bash
-cp .env.example .env            # fill ADLC_ADO_ORG, ADLC_ADO_PROJECT, ADLC_ADO_PAT; keep ADLC_ADO_PROCESS=agile
+cp .env.example .env            # fill ADLC_ADO_ORG and ADLC_ADO_PAT; ADLC_ADO_PROJECT is optional; keep ADLC_ADO_PROCESS=agile
 python -m adlc ado-check        # read-only check of org / project / PAT
 python -m adlc run --tracker ado --name "Claims Portal" --intent "..."        # dry-run: see requests
 python -m adlc run --tracker ado --live --name "Claims Portal" --intent "..." # creates Epic > Stories > Tasks
 ```
+
+In live mode, a project that does not exist is created as a private project after you approve the Work items stage. Its name is `ADLC_ADO_PROJECT`, or the run's project name if that is blank, and its process is `ADLC_ADO_PROCESS` (default Agile). This needs a PAT with **Project and Team: Read, write, & manage** as well as **Work Items: Read & write**, and an account allowed to create projects. An existing project is reused. If a later step fails, created work items are rolled back but the new project is kept.
 
 Stories get the `Microsoft.VSTS.Common.AcceptanceCriteria` field (Agile / Scrum / CMMI) or have it folded into the description (Basic). Each story is tagged with its requirement id (`REQ-n`). Tasks link to their story, and stories link to the epic. If ADO rejects Epic → Story links in your backlog configuration, set `ADLC_ADO_EPIC_TYPE=Feature`. Use a sandbox project for the first live run.
 

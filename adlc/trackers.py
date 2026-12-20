@@ -10,6 +10,8 @@ import base64
 import html
 import json
 import os
+import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -47,6 +49,10 @@ class Tracker:
         self.requests: list[Request] = []
         self.created: list[str] = []  # refs of items really created (live), for rollback
         self._n = 0
+
+    def prepare(self) -> dict | None:
+        """Runs after the work-items approval, before the first item. Returns details of any container it created."""
+        return None
 
     def build(self, item: WorkItem) -> Request:
         raise NotImplementedError
@@ -127,7 +133,9 @@ class LocalTracker(Tracker):
 class AzureDevOps(Tracker):
     """Azure DevOps Boards (REST API 7.1).
 
-    Env: ADLC_ADO_ORG, ADLC_ADO_PROJECT, ADLC_ADO_PAT (scope: Work Items read & write)
+    Env: ADLC_ADO_ORG, ADLC_ADO_PAT (scopes: Work Items read & write; Project and Team read, write & manage
+         if the accelerator should create a missing project)
+    Optional: ADLC_ADO_PROJECT (default: the run's project name). A missing project is created in live mode.
     Optional: ADLC_ADO_PROCESS=agile|scrum|basic|cmmi (default agile),
               ADLC_ADO_EPIC_TYPE (default Epic; use Feature if your backlog levels require it),
               ADLC_ADO_AREA, ADLC_ADO_ITERATION (e.g. "MyProject\\Team A", "MyProject\\Sprint 1").
@@ -144,21 +152,93 @@ class AzureDevOps(Tracker):
 
     DETECT = (("Product Backlog Item", "scrum"), ("User Story", "agile"), ("Requirement", "cmmi"), ("Issue", "basic"))
 
-    def __init__(self, dry_run: bool = True):
+    # Built-in process template IDs (the same in every organization)
+    TEMPLATE_IDS = {
+        "agile": "adcc42ab-9882-485e-a3ed-7678f01f66bc",
+        "scrum": "6b724908-ef14-45cf-84f8-768b5384da45",
+        "cmmi": "27450541-8e31-4150-9947-dc59f998fc01",
+        "basic": "b8a3a935-7e91-48b8-a94c-606d37c3e9f2",
+    }
+    CREATE_TIMEOUT = 180
+
+    def __init__(self, dry_run: bool = True, project_name: str = ""):
         super().__init__(dry_run)
+        self._project_name = re.sub(r"""[\\/:*?"'<>|;#$&%{},+=\[\]@~^`]+""", " ", project_name)
+        self._project_name = " ".join(self._project_name.split())[:64].strip(" ._")
+        self.needs_project = False
         self._detected: str | None = None
         self._type_names: list[str] | None = None
         if not dry_run and not self._creds():
-            raise RuntimeError("Live Azure DevOps writes require ADLC_ADO_ORG, ADLC_ADO_PROJECT, and ADLC_ADO_PAT.")
+            raise RuntimeError("Live Azure DevOps writes require ADLC_ADO_ORG and ADLC_ADO_PAT.")
         if not dry_run:
+            if not self.project:
+                raise RuntimeError("Set ADLC_ADO_PROJECT or use a project name that Azure DevOps accepts.")
             self._preflight()
+
+    @property
+    def project(self) -> str:
+        return _env("ADLC_ADO_PROJECT", "") or self._project_name
 
     @staticmethod
     def _creds() -> bool:
-        return bool(_env("ADLC_ADO_ORG", "") and _env("ADLC_ADO_PROJECT", "") and _env("ADLC_ADO_PAT", ""))
+        return bool(_env("ADLC_ADO_ORG", "") and _env("ADLC_ADO_PAT", ""))
+
+    @staticmethod
+    def _org_call(path: str, body: dict | None = None) -> dict:
+        pat = base64.b64encode(f":{_env('ADLC_ADO_PAT', '')}".encode()).decode()
+        req = urllib.request.Request(
+            f"https://dev.azure.com/{_env('ADLC_ADO_ORG', '')}/_apis/{path}",
+            data=json.dumps(body).encode() if body is not None else None,
+            headers={"Authorization": f"Basic {pat}", "Content-Type": "application/json"},
+            method="POST" if body is not None else "GET",
+        )
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.load(r)
+
+    def _project_missing(self) -> bool:
+        """After a 404: True if the organization answers but has no such project (else the org name is wrong)."""
+        names = [p["name"].lower() for p in self._org_call("projects?$top=1000&api-version=7.1")["value"]]
+        return self.project.lower() not in names
+
+    def prepare(self) -> dict | None:
+        """Create the missing project (private, Git) and wait until Azure DevOps has finished provisioning it."""
+        if self.dry_run or not self.needs_project:
+            return None
+        process = (_env("ADLC_ADO_PROCESS", "") or "agile").lower()
+        try:
+            op = self._org_call("projects?api-version=7.1", {
+                "name": self.project,
+                "description": "Created by the ADLC accelerator",
+                "visibility": "private",
+                "capabilities": {"versioncontrol": {"sourceControlType": "Git"},
+                                 "processTemplate": {"templateTypeId": self.TEMPLATE_IDS[process]}},
+            })
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                raise RuntimeError(
+                    f"Azure DevOps refused to create project '{self.project}' ({e.code}). The PAT needs the scope "
+                    "'Project and Team: Read, write, & manage', and your account needs permission to create projects."
+                ) from e
+            raise RuntimeError(f"Azure DevOps could not create project '{self.project}' ({e.code}): "
+                               f"{e.read().decode('utf-8', 'replace')[:400]}") from e
+        deadline = time.monotonic() + self.CREATE_TIMEOUT
+        while (status := op.get("status")) != "succeeded":
+            if status in ("failed", "cancelled"):
+                raise RuntimeError(f"Azure DevOps project creation {status}: {op.get('resultMessage') or self.project}")
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"Azure DevOps is still creating project '{self.project}'. Check it in the browser, "
+                                   "then start a new run.")
+            time.sleep(1)
+            op = self._org_call(f"operations/{op['id']}?api-version=7.1")
+        self.needs_project = False
+        self._preflight()  # confirm the new project has the work item types we are about to use
+        if self.needs_project:
+            raise RuntimeError(f"Project '{self.project}' was created but is not available yet; start a new run shortly.")
+        url = f"https://dev.azure.com/{_env('ADLC_ADO_ORG', '')}/{urllib.parse.quote(self.project)}"
+        return {"project": self.project, "process": process, "url": url}
 
     def _fetch_types(self) -> list[str]:
-        org, proj = _env("ADLC_ADO_ORG", ""), _env("ADLC_ADO_PROJECT", "")
+        org, proj = _env("ADLC_ADO_ORG", ""), self.project
         pat = base64.b64encode(f":{_env('ADLC_ADO_PAT', '')}".encode()).decode()
         url = f"https://dev.azure.com/{org}/{urllib.parse.quote(proj)}/_apis/wit/workitemtypes?api-version=7.1"
         req = urllib.request.Request(url, headers={"Authorization": f"Basic {pat}"})
@@ -167,14 +247,20 @@ class AzureDevOps(Tracker):
 
     def _preflight(self) -> None:
         """Detect the project's process template; fail before creating anything if the config contradicts it."""
-        try:
-            self._type_names = names = self._fetch_types()
-        except (urllib.error.URLError, KeyError, ValueError) as exc:
-            raise RuntimeError(f"Could not detect the Azure DevOps project process; refusing live writes: {exc}") from exc
-        self._detected = next((p for t, p in self.DETECT if t in names), None)
         forced = _env("ADLC_ADO_PROCESS", "").lower()
         if forced and forced not in self.PROCESS:
             raise ValueError(f"ADLC_ADO_PROCESS must be one of {sorted(self.PROCESS)}")
+        try:
+            try:
+                self._type_names = names = self._fetch_types()
+            except urllib.error.HTTPError as exc:
+                if exc.code != 404 or not self._project_missing():
+                    raise
+                self.needs_project = True  # created by prepare(), once the work items are approved
+                return
+        except (urllib.error.URLError, KeyError, ValueError) as exc:
+            raise RuntimeError(f"Could not detect the Azure DevOps project process; refusing live writes: {exc}") from exc
+        self._detected = next((p for t, p in self.DETECT if t in names), None)
         if forced in self.PROCESS and self.PROCESS[forced][0] not in names:
             raise RuntimeError(
                 f"ADLC_ADO_PROCESS={forced} needs work item type '{self.PROCESS[forced][0]}', which this project "
@@ -202,7 +288,7 @@ class AzureDevOps(Tracker):
         return html.escape(s).replace("\n", "<br>")
 
     def build(self, item):
-        org, proj = _env("ADLC_ADO_ORG", "ORG"), _env("ADLC_ADO_PROJECT", "PROJECT")
+        org, proj = _env("ADLC_ADO_ORG", "ORG"), self.project or "PROJECT"
         pat = base64.b64encode(f":{_env('ADLC_ADO_PAT', 'PAT')}".encode()).decode()
         types, has_ac = self._types()
         desc = item.description
@@ -244,18 +330,25 @@ class AzureDevOps(Tracker):
         return str(response["id"])
 
     def undo_request(self, ref):
-        org, proj = _env("ADLC_ADO_ORG", "ORG"), _env("ADLC_ADO_PROJECT", "PROJECT")
+        org, proj = _env("ADLC_ADO_ORG", "ORG"), self.project or "PROJECT"
         pat = base64.b64encode(f":{_env('ADLC_ADO_PAT', 'PAT')}".encode()).decode()
         return Request("DELETE", f"https://dev.azure.com/{org}/{urllib.parse.quote(proj)}/_apis/wit/workitems/{ref}?api-version=7.1",
                        {"Authorization": f"Basic {pat}"})  # goes to the recycle bin (recoverable)
 
     def check(self) -> str:
         """Verify org/project/PAT with a read-only call. Returns a human-readable result."""
-        if not self._creds():
+        if not self._creds() or not self.project:
             return "FAILED: missing ADLC_ADO_ORG / ADLC_ADO_PROJECT / ADLC_ADO_PAT"
         try:
             names = self._fetch_types()
         except urllib.error.HTTPError as e:
+            try:
+                if e.code == 404 and self._project_missing():
+                    return (f"OK: project '{self.project}' does not exist yet; a live run will create it with the "
+                            f"'{_env('ADLC_ADO_PROCESS', '') or 'agile'}' process (the PAT needs Project and Team: "
+                            "Read, write, & manage)")
+            except (urllib.error.URLError, KeyError, ValueError):
+                pass  # the organization itself did not answer: report the original error
             hint = {401: "PAT invalid/expired or wrong org", 403: "PAT lacks scope (needs Work Items: Read & write)",
                     404: "organization or project name not found"}.get(e.code, "")
             return f"FAILED {e.code}: {hint}"
@@ -357,10 +450,12 @@ class GitHubIssues(Tracker):
         )
 
 
-def get_tracker(name: str, out_dir: str | Path, live: bool = False) -> Tracker:
+def get_tracker(name: str, out_dir: str | Path, live: bool = False, project_name: str = "") -> Tracker:
     if name == "local":
         return LocalTracker(Path(out_dir) / "workitems.jsonl")
     cls = {"ado": AzureDevOps, "jira": Jira, "asana": Asana, "github": GitHubIssues}.get(name)
     if not cls:
         raise ValueError(f"Unknown tracker: {name}")
+    if cls is AzureDevOps:
+        return cls(dry_run=not live, project_name=project_name)
     return cls(dry_run=not live)

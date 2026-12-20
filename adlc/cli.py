@@ -81,7 +81,7 @@ def main(argv=None) -> int:
         intent=intent.strip(),
         out_dir=out,
         llm=get_llm(a.llm),
-        tracker=get_tracker(a.tracker, run_dir, live=a.live),
+        tracker=get_tracker(a.tracker, run_dir, live=a.live, project_name=a.name),
         knowledge=KnowledgeBase.from_dir(a.knowledge),
         auto_approve=a.auto_approve,
         run_id=run_id,

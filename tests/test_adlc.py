@@ -404,3 +404,106 @@ def test_bridge_rejects_unknown_host_header(monkeypatch):
         assert check(H(ok)) is None, ok
     for bad in ("evil.example:8765", "attacker.com", ""):
         assert check(H(bad)) is not None, bad
+
+
+class FakeAdo:
+    """In-memory Azure DevOps organization behind urlopen."""
+
+    def __init__(self, monkeypatch, project=None, org_ok=True, create_error=None):
+        import urllib.request
+
+        self.projects = ["Other"]
+        self.calls, self.polls = [], 0
+        self.org_ok, self.create_error = org_ok, create_error
+        monkeypatch.setattr(urllib.request, "urlopen", self)
+        monkeypatch.setattr("adlc.trackers.time.sleep", lambda _: None)
+        monkeypatch.setenv("ADLC_ADO_ORG", "acme")
+        monkeypatch.setenv("ADLC_ADO_PAT", "x")
+        monkeypatch.setenv("ADLC_ADO_PROCESS", "agile")
+        monkeypatch.delenv("ADLC_ADO_EPIC_TYPE", raising=False)
+        monkeypatch.setenv("ADLC_ADO_PROJECT", project or "")
+
+    def __call__(self, req, timeout=0):
+        import io
+        import urllib.error
+        from urllib.parse import unquote
+
+        path = unquote(req.full_url.split("/acme/", 1)[1].split("?")[0])
+        body = json.loads(req.data) if req.data else None
+        self.calls.append((req.get_method(), path, body))
+
+        def fail(code):
+            raise urllib.error.HTTPError(req.full_url, code, "err", {}, io.BytesIO(b"detail"))
+
+        if not self.org_ok:
+            fail(404)
+        if path == "_apis/projects" and req.get_method() == "GET":
+            out = {"value": [{"name": n} for n in self.projects]}
+        elif path == "_apis/projects":
+            if self.create_error:
+                fail(self.create_error)
+            self.new, out = body["name"], {"id": "op1", "status": "queued"}
+        elif path == "_apis/operations/op1":
+            self.polls += 1
+            if self.polls == 2:
+                self.projects.append(self.new)
+            out = {"id": "op1", "status": "succeeded" if self.polls == 2 else "inProgress"}
+        elif path.split("/")[0] not in self.projects:
+            fail(404)
+        elif path.endswith("workitemtypes"):
+            out = {"value": [{"name": n} for n in ("Epic", "User Story", "Task")]}
+        else:
+            out = {"id": len(self.calls)}
+        return io.BytesIO(json.dumps(out).encode())
+
+    def created(self):
+        return [b for m, p, b in self.calls if m == "POST" and p == "_apis/projects"]
+
+
+def test_ado_creates_missing_project_after_approval(monkeypatch, tmp_path):
+    ado = FakeAdo(monkeypatch)
+    asked = []
+
+    def ask(_):
+        asked.append(len(ado.created()))
+        return "y"
+
+    cfg = _cfg(tmp_path, ask=ask)
+    cfg.tracker = AzureDevOps(dry_run=False, project_name="Claims: Portal")
+    assert "does not exist yet" in cfg.tracker.check()
+    res = Workflow(cfg).run()
+    assert asked == [0, 0, 0, 0, 1]  # nothing is created before the work-items approval
+    (body,) = ado.created()
+    assert body["name"] == "Claims Portal" and body["visibility"] == "private"
+    assert body["capabilities"]["processTemplate"]["templateTypeId"] == AzureDevOps.TEMPLATE_IDS["agile"]
+    items = [p for _, p, _ in ado.calls if "/workitems/$" in p]
+    assert len(items) == 13 and all(p.startswith("Claims Portal/") for p in items)
+    assert "tracker_project_created" in (res.out_dir / "audit.jsonl").read_text(encoding="utf-8")
+
+
+def test_ado_quit_leaves_no_project(monkeypatch, tmp_path):
+    ado = FakeAdo(monkeypatch, "New One")
+    answers = iter(["y", "y", "y", "q"])
+    cfg = _cfg(tmp_path, ask=lambda _: next(answers))
+    cfg.tracker = AzureDevOps(dry_run=False)
+    with pytest.raises(Rejected):
+        Workflow(cfg).run()
+    assert ado.created() == []
+
+
+def test_ado_reuses_existing_project_and_dry_run_never_creates(monkeypatch):
+    ado = FakeAdo(monkeypatch, "Other")
+    assert AzureDevOps(dry_run=False).prepare() is None
+    monkeypatch.setenv("ADLC_ADO_PROJECT", "Missing")
+    assert AzureDevOps(dry_run=True).prepare() is None
+    assert ado.created() == []
+
+
+def test_ado_project_creation_errors_are_clear(monkeypatch):
+    FakeAdo(monkeypatch, "New One", create_error=403)
+    with pytest.raises(RuntimeError, match="Project and Team"):
+        AzureDevOps(dry_run=False).prepare()
+    FakeAdo(monkeypatch, "New One", org_ok=False)
+    with pytest.raises(RuntimeError, match="404"):
+        AzureDevOps(dry_run=False)
+    assert AzureDevOps().check().startswith("FAILED 404")

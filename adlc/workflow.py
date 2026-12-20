@@ -319,6 +319,10 @@ class Workflow:
 
     def _push_work_items(self, plan: dict, stories: list[dict]) -> dict:
         t = self.cfg.tracker
+        created = t.prepare()
+        if created:
+            self._audit("tracker_project_created", tracker=t.name, **created)
+            self._emit("tracker_project_created", **created)
         epic = plan["epic"]
         refs = {epic["id"]: t.create(WorkItem("epic", epic["title"], epic.get("description", "")))}
         by_story = {}
