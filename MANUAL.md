@@ -46,7 +46,7 @@ npm install; npm run dev
 
 - The `mock` model writes placeholder code. Real quality needs a real model.
 - Tracker adapters are tested by request shape only. Try `--live` on a sandbox project first.
-- The bridge stores run snapshots locally and the UI restores the last run after a page refresh. If the bridge restarts during an active run, it marks that run interrupted; approval waits cannot resume.
+- The bridge stores run snapshots locally and the UI restores an active or completed run after a page refresh (failed and stopped runs are not restored). **Clear** removes a finished run from the page; its files stay on disk. If the bridge restarts during an active run, it marks that run interrupted; approval waits cannot resume.
 - Generated Python code and tests run with the current user's permissions after construction is approved; inspect the generated files before approving verification.
 
 ## Azure DevOps process

@@ -33,7 +33,12 @@ export default function Home() {
 
   useEffect(() => {
     const id = window.localStorage.getItem("adlc-last-run");
-    if (id) api(`runs/${id}`).then(setRun).catch(e => setError((e as Error).message));
+    if (!id) return;
+    api(`runs/${id}`).then((saved: Snapshot) => {
+      // A failed or stopped run cannot resume, so do not bring its error back after a refresh.
+      if (["failed", "stopped"].includes(saved.status)) window.localStorage.removeItem("adlc-last-run");
+      else setRun(saved);
+    }).catch(e => setError((e as Error).message));
   }, []);
   useEffect(() => {
     if (!run || ["completed", "failed", "stopped"].includes(run.status)) return;
@@ -61,6 +66,10 @@ export default function Home() {
     try { const created = await api("runs", { method: "POST", body: JSON.stringify({ name, intent, llm, tracker, live, confirmLive }) }); window.localStorage.setItem("adlc-last-run", created.id); setRun(created); }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
+  }
+  function clearRun() {
+    window.localStorage.removeItem("adlc-last-run");
+    setRun(null); setArtifact(null); setArtifactNames([]); setTrace(null); setNodeId(""); setFeedback(""); setError("");
   }
   async function decide(decision: string) {
     if (!run) return;
@@ -94,7 +103,7 @@ export default function Home() {
           <button className="primary" disabled={busy || (live && !confirmLive)}>{busy ? <><span className="spinner"/> Starting…</> : <>Start Inception <span>↗</span></>}</button>
         </form>
       </aside>
-      <div className="progress-column"><section className="card progress-card"><div className="section-head"><div><p className="eyebrow">02 / FOLLOW</p><h2>Workflow progress</h2></div><span className={`status ${run?.status ?? "idle"}`}>{run?.status?.replace("_"," ") ?? "READY"}</span></div>
+      <div className="progress-column"><section className="card progress-card"><div className="section-head"><div><p className="eyebrow">02 / FOLLOW</p><h2>Workflow progress</h2></div><div className="run-status">{run && ["completed","failed","stopped"].includes(run.status) && <button type="button" className="secondary" onClick={clearRun}>Clear</button>}<span className={`status ${run?.status ?? "idle"}`}>{run?.status?.replace("_"," ") ?? "READY"}</span></div></div>
         <div className="phase-track">{phases.map((phase,i)=><div key={phase} className={`phase ${phaseIndex===i?"active":""} ${phaseIndex>i?"done":""}`}><span className="phase-dot">{phaseIndex>i?"✓":`0${i+1}`}</span><span>{phase}</span></div>)}</div>
         <div className="stage-list">{["requirements","stories","design","work-items","construction","verification"].map(stage=>{const result:any=stages[stage]; const pending=run?.pending?.stage===stage; const event=run?.events.some(e=>e.stage===stage); return <div key={stage} className={`stage-row ${pending?"waiting":""} ${result?"has-result":""}`}><span className="stage-icon">{result?"✓":pending?"!":event?"·":"○"}</span><div><b>{stageName[stage]}</b><small>{result?(stage==="construction"?`${result.output?.modules} modules + tests`:stage==="verification"?(run?.result?.tests_passed?"Tests passed":"Verification results ready"):result.summary?.split("\n")[0]):pending?"Review needed to continue":event?"In progress":"Waiting"}</small></div>{pending&&<span className="review-chip">REVIEW</span>}</div>})}</div>
         {run?.pending && <div className="approval"><div className="approval-title"><span>✳</span><div><b>Approval required · {stageName[run.pending.stage ?? ""]}</b><small>{run.pending.summary ?? "Choose how the workflow should proceed."}</small></div></div>
