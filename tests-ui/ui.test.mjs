@@ -44,3 +44,10 @@ test("Claims demo persists local audit entries and states its prototype security
 test("UI names each agent, highlights progress, collapses files, and offers repair", () => {
   for (const phrase of ["Business Analyst agent", "Product Manager agent", "Solution Architect agent", "Scrum Master agent", "Developer + QA Engineer agents", "Fixer agent", "IN PROGRESS", "Collapse", "Close file", "Repair & retest"]) assert.ok(page.includes(phrase), phrase);
 });
+
+test("UI links to a try-it page for the generated code and the proxy blocks cross-site posts", async () => {
+  const tryPage = await readFile(new URL("../app/try/[id]/page.tsx", import.meta.url), "utf8");
+  for (const phrase of ["Try the generated code", "/try/${run.id}"]) assert.ok(page.includes(phrase), phrase);
+  for (const phrase of ["Acceptance criteria", "Example from the generated tests", "Reset saved data"]) assert.ok(tryPage.includes(phrase), phrase);
+  assert.ok(bridge.includes("sec-fetch-site"));
+});

@@ -4,6 +4,10 @@ export const runtime = "nodejs";
 const bridge = process.env.ADLC_API_URL ?? "http://127.0.0.1:8765";
 
 async function proxy(request: NextRequest) {
+  // The bridge trusts this proxy, so block other websites from posting through it.
+  if (request.method === "POST" && (!request.headers.get("content-type")?.startsWith("application/json") || request.headers.get("sec-fetch-site") === "cross-site")) {
+    return NextResponse.json({ error: "Cross-site requests are not allowed." }, { status: 403 });
+  }
   const target = `${bridge}${request.nextUrl.pathname}${request.nextUrl.search}`;
   try {
     const response = await fetch(target, {

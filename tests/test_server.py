@@ -112,3 +112,92 @@ def test_restart_during_repair_keeps_the_finished_run(tmp_path, monkeypatch):
     run._persist()
     server._restore_runs()
     assert server.RUNS[run.id].status == "completed" and "again" in server.RUNS[run.id].error
+
+
+CODE = """import os, time
+saved = []
+def run(payload=None):
+    payload = payload or {}
+    if payload.get("hang"):
+        time.sleep(60)
+    if payload.get("crash"):
+        raise ValueError("bad input")
+    if payload.get("env"):
+        return {"value": os.environ.get("OPENAI_API_KEY")}
+    if not payload.get("name"):
+        return {"error": "name is required"}
+    print("saving")
+    saved.append(payload["name"])
+    return {"saved": saved}
+"""
+TESTS = """from app.save import run
+def test_missing_name():
+    assert "error" in run({"name": ""})
+def test_saves_name():
+    assert "Ana" in run({"name": "Ana"})["saved"]
+"""
+
+
+def _finished_run(tmp_path):
+    root = tmp_path / "app" / "r1"
+    for folder in ("project/src/app", "project/tests", "specs"):
+        (root / folder).mkdir(parents=True)
+    (root / "project/src/app/__init__.py").write_text("")
+    (root / "project/src/app/save.py").write_text(CODE)
+    (root / "project/tests/test_save.py").write_text(TESTS)
+    g = KnowledgeGraph()
+    g.add_node("US-1", "story")
+    g.add_node("CODE:save", "code", path="src/app/save.py")
+    g.add_node("TEST:save", "test", path="tests/test_save.py", passed=True)
+    g.add_edge("US-1", "realized_by", "CODE:save")
+    g.add_edge("US-1", "verified_by", "TEST:save")
+    g.save(root / "graph.json")
+    run = server.Run({"name": "App"})
+    run.root, run.status, run.result = root, "completed", {"tests_passed": True}
+    run.events = [{"type": "stage_result", "stage": "stories", "output": {"stories": [
+        {"id": "US-1", "req": "REQ-1", "title": "Save", "as_a": "user", "i_want": "to save", "so_that": "it stays",
+         "acceptance": ["Given a name when saved then it is kept"]}]}}]
+    return run
+
+
+def test_try_it_runs_generated_code_with_examples_and_state(tmp_path, monkeypatch):
+    from adlc import tryit
+
+    monkeypatch.setenv("OPENAI_API_KEY", "secret")
+    run = _finished_run(tmp_path)
+    trial = server._trial(run)
+    try:
+        (story,) = trial.describe()
+        assert story["passed"] is True and story["acceptance"]
+        assert [(e["test"], e["payload"], e["accepted"]) for e in story["examples"]] == [
+            ("test_saves_name", {"name": "Ana"}, True), ("test_missing_name", {"name": ""}, False)]
+        first = trial.call("US-1", {"name": "A"})
+        assert first == {"ok": True, "result": {"saved": ["A"]}, "printed": "saving\n"}
+        assert trial.call("US-1", {"name": "B"})["result"] == {"saved": ["A", "B"]}  # state is kept
+        assert trial.call("US-1", {"crash": 1})["error"] == "ValueError: bad input"
+        assert trial.call("US-1", {"env": 1})["result"] == {"value": None}  # no credentials for generated code
+        with pytest.raises(ValueError):
+            trial.call("US-9", {})
+        monkeypatch.setattr(tryit, "CALL_TIMEOUT", 1)
+        assert "No answer" in trial.call("US-1", {"hang": 1})["error"]
+        monkeypatch.setattr(tryit, "CALL_TIMEOUT", 10)
+        assert trial.call("US-1", {"name": "C"})["result"] == {"saved": ["C"]}  # fresh process after a hang
+    finally:
+        server._close_trial(run)
+    assert run.trial is None and trial.proc is None
+
+
+def test_try_it_requires_a_completed_run(tmp_path, monkeypatch):
+    run = _finished_run(tmp_path)
+    run.status = "waiting_approval"
+    monkeypatch.setattr(server, "RUNS", {run.id: run})
+    sent = []
+
+    class H:
+        path = f"/api/runs/{run.id}/try"
+        _host_error = _csrf_error = lambda self: None
+        _body = lambda self: {"action": "run", "story": "US-1", "payload": {}}
+        _json = lambda self, code, body: sent.append(code)
+
+    server.Handler.do_POST(H())
+    assert sent == [409] and run.trial is None

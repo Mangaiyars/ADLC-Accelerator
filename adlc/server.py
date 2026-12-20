@@ -15,10 +15,12 @@ from .graph import KnowledgeGraph
 from .llm import get_llm, slugify
 from .rag import KnowledgeBase
 from .trackers import LocalTracker, get_tracker
+from .tryit import TrySession
 from .workflow import MAX_REVISIONS, Config, Rejected, Workflow
 
 OUT = Path(os.getenv("ADLC_OUT", "out")).resolve()
 RUNS: dict[str, "Run"] = {}
+MAX_TRY_SESSIONS = 5
 LOCK = threading.RLock()
 STAGES = {"requirements", "stories", "design", "work-items", "construction"}
 
@@ -35,6 +37,7 @@ class Run:
         self.root: Path | None = None
         self.error: str | None = None
         self.result: dict = {}
+        self.trial: TrySession | None = None  # try-it page: calls the generated code
         self.activity: dict | None = None  # which agent is working now; not stored in the event history
 
     def _persist(self):
@@ -151,6 +154,25 @@ def _run_stories(run: Run) -> list[dict]:
         if event.get("type") == "stage_result" and event.get("stage") == "stories":
             return event["output"]["stories"]
     raise ValueError("The stories for this run are no longer available; start a new run.")
+
+
+def _close_trial(run: Run):
+    with run.lock:
+        trial, run.trial = run.trial, None
+    if trial:
+        trial.reset()
+
+
+def _trial(run: Run) -> TrySession:
+    with run.lock:
+        if run.trial is None:
+            run.trial = TrySession(run.root, _run_stories(run))
+        trial = run.trial
+    with LOCK:
+        others = [r for r in RUNS.values() if r is not run and r.trial]
+    for old in others[:max(0, len(others) + 1 - MAX_TRY_SESSIONS)]:
+        _close_trial(old)
+    return trial
 
 
 def _repair(run: Run, feedback: str):
@@ -323,6 +345,7 @@ class Handler(BaseHTTPRequestHandler):
                             break
                         if old_id != run.id and old_run.status in {"completed", "failed", "stopped"}:
                             old_run._delete_persisted()
+                            _close_trial(old_run)
                             del RUNS[old_id]
                 threading.Thread(target=_start, args=(run,), daemon=True).start()
                 return self._json(202, run.snapshot())
@@ -363,8 +386,26 @@ class Handler(BaseHTTPRequestHandler):
                     run.status, run.error = "running", None
                     run.activity = {"stage": "verification", "role": "test_runner"}
                     run._persist()
+                _close_trial(run)  # the code is about to change
                 threading.Thread(target=_repair, args=(run, feedback.strip()), daemon=True).start()
                 return self._json(202, run.snapshot())
+            if len(path) == 4 and path[:2] == ["api", "runs"] and path[3] == "try":
+                run = RUNS.get(path[2])
+                if not run:
+                    return self._json(404, {"error": "Run not found. Start the workflow again to create a new one."})
+                if run.status != "completed":  # only code the user has already approved for execution
+                    return self._json(409, {"error": "The generated code can be tried once the run has completed."})
+                if not run.root or not (run.root / "graph.json").is_file():
+                    return self._json(409, {"error": "This run's files are no longer available; start a new run."})
+                action = body.get("action")
+                if action == "open":
+                    return self._json(200, {"name": run.data.get("name", ""), "stories": _trial(run).describe()})
+                if action == "run":
+                    return self._json(200, _trial(run).call(str(body.get("story")), body.get("payload")))
+                if action == "reset":
+                    _close_trial(run)
+                    return self._json(200, {"ok": True})
+                return self._json(400, {"error": "Choose open, run, or reset."})
             return self._json(404, {"error": "Unknown endpoint."})
         except (ValueError, KeyError, json.JSONDecodeError) as exc:
             return self._json(400, {"error": str(exc)})

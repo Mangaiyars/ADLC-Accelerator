@@ -37,6 +37,10 @@ python -m adlc.server
 npm install; npm run dev
 ```
 
+## Try the result
+
+When a web UI run completes, open its **Try the generated code** link (`http://localhost:3000/try/<run-id>`) to run each story with your own input and check it against the acceptance criteria.
+
 ## Setup
 
 1. Python 3.10+ and `pip install pytest`. Node 22+ is needed only for the UI.
