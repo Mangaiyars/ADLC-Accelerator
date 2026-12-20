@@ -507,3 +507,24 @@ def test_ado_project_creation_errors_are_clear(monkeypatch):
     with pytest.raises(RuntimeError, match="404"):
         AzureDevOps(dry_run=False)
     assert AzureDevOps().check().startswith("FAILED 404")
+
+
+def test_repair_retests_a_finished_run_with_guidance(tmp_path):
+    cfg = _cfg(tmp_path, auto_approve=True)
+    cfg.llm = NeverFixedLLM()
+    first = Workflow(cfg).run()
+    assert not first.tests_passed
+    seen, events = [], []
+
+    class Guided(BrokenFirstDraftLLM):
+        def _fixer(self, p):
+            seen.append(p["reviewer_feedback"])
+            return super()._fixer(p)
+
+    cfg.llm, cfg.on_event = Guided(), events.append
+    stories = json.loads((first.out_dir / "specs" / "stories.json").read_text(encoding="utf-8"))
+    res = Workflow(cfg).repair(stories, "use the standard library", {"EP-1": "LOCAL-1"})
+    assert res.tests_passed and res.out_dir == first.out_dir and res.refs == {"EP-1": "LOCAL-1"}
+    assert set(seen) == {"use the standard library"}
+    assert all(c["verified"] for c in KnowledgeGraph.load(res.out_dir / "graph.json").coverage())
+    assert {e["role"] for e in events if e["type"] == "agent_started"} == {"test_runner", "fixer"}

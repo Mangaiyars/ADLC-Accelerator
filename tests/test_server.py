@@ -48,3 +48,67 @@ def test_bridge_validates_confirmation_and_intent():
     assert server._validate_start(base) is None
     base["intent"] = "..."
     assert "four meaningful words" in server._validate_start(base)
+
+
+def test_bridge_repairs_only_finished_failing_runs(tmp_path, monkeypatch):
+    import json
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    from adlc.llm import MockLLM
+
+    class Flaky(MockLLM):
+        fixed = False
+
+        def _developer(self, p):
+            out = super()._developer(p)
+            return out if Flaky.fixed else {**out, "code": "def run(payload=None):\n    raise RuntimeError('x')\n"}
+
+    monkeypatch.setattr(server, "OUT", tmp_path)
+    monkeypatch.setattr(server, "RUNS", {})
+    monkeypatch.setattr(server, "get_llm", lambda _: Flaky())
+    run = server.Run({"name": "Fix Me", "intent": "A portal where users can register", "llm": "mock",
+                      "tracker": "local", "live": False})
+    monkeypatch.setattr(run, "review", lambda *_: ("approve", ""))
+    server.RUNS[run.id] = run
+    server._start(run)
+    assert run.status == "completed" and run.result["tests_passed"] is False
+    (run.root / "specs" / "stories.json").unlink()  # runs made by older versions fall back to the event history
+
+    http = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+
+    def post():
+        req = urllib.request.Request(f"http://127.0.0.1:{http.server_port}/api/runs/{run.id}/repair", data=b"{}",
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.load(r)
+        except urllib.error.HTTPError as e:
+            return e.code, json.load(e)
+
+    try:
+        items = (run.root / "workitems.jsonl").read_bytes()
+        Flaky.fixed = True
+        code, snap = post()
+        assert code == 202 and snap["activity"]["stage"] == "verification"
+        deadline = time.time() + 60
+        while run.status == "running" and time.time() < deadline:
+            time.sleep(.02)
+        assert run.status == "completed" and run.error is None and run.result["tests_passed"] is True
+        assert run.activity is None and (run.root / "workitems.jsonl").read_bytes() == items
+        assert post()[0] == 409  # nothing left to repair
+    finally:
+        http.shutdown()
+        http.server_close()
+
+
+def test_restart_during_repair_keeps_the_finished_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "OUT", tmp_path)
+    monkeypatch.setattr(server, "RUNS", {})
+    run = server.Run({"name": "X"})
+    run.status, run.result = "running", {"tests_passed": False}
+    run._persist()
+    server._restore_runs()
+    assert server.RUNS[run.id].status == "completed" and "again" in server.RUNS[run.id].error

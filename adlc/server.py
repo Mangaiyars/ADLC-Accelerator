@@ -14,7 +14,7 @@ from .cli import DEFAULT_KB, _load_dotenv
 from .graph import KnowledgeGraph
 from .llm import get_llm, slugify
 from .rag import KnowledgeBase
-from .trackers import get_tracker
+from .trackers import LocalTracker, get_tracker
 from .workflow import MAX_REVISIONS, Config, Rejected, Workflow
 
 OUT = Path(os.getenv("ADLC_OUT", "out")).resolve()
@@ -35,6 +35,7 @@ class Run:
         self.root: Path | None = None
         self.error: str | None = None
         self.result: dict = {}
+        self.activity: dict | None = None  # which agent is working now; not stored in the event history
 
     def _persist(self):
         """Store a local recovery record so server restarts do not erase run history."""
@@ -55,6 +56,11 @@ class Run:
 
     def emit(self, event: dict):
         with self.lock:
+            if event["type"] == "agent_started":
+                self.activity = {k: v for k, v in event.items() if k != "type"}
+                return
+            if event["type"] in {"approval_required", "run_completed", "run_stopped", "run_failed", "repair_failed"}:
+                self.activity = None
             self.events.append(event)
             if len(self.events) > 200:
                 self.events = self.events[-200:]
@@ -91,7 +97,7 @@ class Run:
     def snapshot(self):
         with self.lock:
             return {"id": self.id, "status": self.status, "events": self.events[-100:],
-                    "pending": self.pending, "result": self.result, "error": self.error,
+                    "pending": self.pending, "result": self.result, "error": self.error, "activity": self.activity,
                     "outDir": str(self.root) if self.root else None,
                     "config": {"tracker": self.data.get("tracker"), "live": bool(self.data.get("live"))}}
 
@@ -135,6 +141,31 @@ def _start(run: Run):
         run.error = str(exc)
         run.status = "failed"
         run.emit({"type": "run_failed", "error": run.error})
+
+
+def _run_stories(run: Run) -> list[dict]:
+    saved = run.root / "specs" / "stories.json"
+    if saved.is_file():
+        return json.loads(saved.read_text(encoding="utf-8"))
+    for event in reversed(run.events):  # runs made before stories.json existed
+        if event.get("type") == "stage_result" and event.get("stage") == "stories":
+            return event["output"]["stories"]
+    raise ValueError("The stories for this run are no longer available; start a new run.")
+
+
+def _repair(run: Run, feedback: str):
+    """Retest and repair a completed run whose tests failed. Never touches the tracker."""
+    try:
+        cfg = Config(name=run.data["name"].strip(), intent=run.data["intent"].strip(), out_dir=run.root.parent.parent,
+                     llm=get_llm(run.data["llm"]), tracker=LocalTracker(run.root / "workitems.jsonl"),
+                     knowledge=KnowledgeBase.from_dir(Path(os.getenv("ADLC_KNOWLEDGE", str(DEFAULT_KB)))),
+                     on_event=run.emit, run_id=run.id)
+        Workflow(cfg).repair(_run_stories(run), feedback, run.result.get("refs"))
+    except Exception as exc:  # keep the earlier result so the user can try again
+        with run.lock:
+            run.error = f"Repair did not finish: {exc}"
+            run.status = "completed"
+            run.emit({"type": "repair_failed", "error": run.error})
 
 
 def _validate_start(body: dict) -> str | None:
@@ -190,8 +221,14 @@ def _restore_runs():
             run.error = saved.get("error")
             run.result = saved.get("result", {})
             if run.status in {"queued", "running", "waiting_approval"}:
-                run.status = "failed"
                 run.pending = None
+                if run.result:  # interrupted during a later repair: the finished run is still usable
+                    run.status = "completed"
+                    run.error = "The bridge restarted during the repair. You can repair and retest again."
+                    RUNS[run.id] = run
+                    run._persist()
+                    continue
+                run.status = "failed"
                 run.error = "The bridge restarted before this run finished; the run was interrupted and cannot resume."
                 run.events.append({"type": "run_failed", "error": run.error})
             RUNS[run.id] = run
@@ -311,6 +348,23 @@ class Handler(BaseHTTPRequestHandler):
                     run._persist()
                     run.lock.notify_all()
                 return self._json(200, run.snapshot())
+            if len(path) == 4 and path[:2] == ["api", "runs"] and path[3] == "repair":
+                run = RUNS.get(path[2])
+                if not run:
+                    return self._json(404, {"error": "Run not found."})
+                feedback = body.get("feedback", "")
+                if not isinstance(feedback, str) or len(feedback) > 4000:
+                    return self._json(400, {"error": "Repair guidance must be text (maximum 4,000 characters)."})
+                with run.lock:
+                    if run.status != "completed" or run.result.get("tests_passed") is not False:
+                        return self._json(409, {"error": "Only a completed run with failing tests can be repaired."})
+                    if not run.root or not (run.root / "graph.json").is_file():
+                        return self._json(409, {"error": "This run's files are no longer available; start a new run."})
+                    run.status, run.error = "running", None
+                    run.activity = {"stage": "verification", "role": "test_runner"}
+                    run._persist()
+                threading.Thread(target=_repair, args=(run, feedback.strip()), daemon=True).start()
+                return self._json(202, run.snapshot())
             return self._json(404, {"error": "Unknown endpoint."})
         except (ValueError, KeyError, json.JSONDecodeError) as exc:
             return self._json(400, {"error": str(exc)})
@@ -334,7 +388,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self._json(200, {"artifacts": []})
                     files = []
                     for file in run.root.rglob("*"):
-                        if file.is_file() and file.resolve().is_relative_to(run.root.resolve()):
+                        if file.is_file() and "__pycache__" not in file.parts and file.resolve().is_relative_to(run.root.resolve()):
                             files.append(file.relative_to(run.root).as_posix())
                     return self._json(200, {"artifacts": sorted(files)})
                 if len(parts) >= 5 and parts[3] == "artifacts":

@@ -131,7 +131,8 @@ AGENTS = {
         "You are a QA engineer. You write pytest tests that verify each acceptance criterion." + COMMON,
         "Write pytest tests for the provided `code`, one per acceptance criterion; import it as "
         "`from <package>.<module> import run`. Test ONLY names that exist in the provided code and never patch or "
-        "mock names that do not exist. No network or filesystem. Reference the story and requirement id in each "
+        "mock names that do not exist. Import only pytest, the standard library and the module under test; build sample "
+        "files as literal bytes and never skip a test. No network or filesystem. Reference the story and requirement id in each "
         "test docstring.",
         '{"test_code":"python source"}',
     ),
@@ -140,7 +141,9 @@ AGENTS = {
         "You are a senior engineer repairing a failing story. You fix the root cause." + COMMON,
         "The tests failed (see test_output). Return corrected `code` and `test_code`. Fix the code first; change a "
         "test only if it contradicts the acceptance criteria or references something that does not exist. Every "
-        "acceptance criterion must remain covered by a test. Do not weaken or delete assertions to get green.",
+        "acceptance criterion must remain covered by a test. Do not weaken, skip or delete tests to get green. "
+        "Both files may use only the Python standard library (plus pytest in tests): if a third-party package is "
+        "imported, even optionally, replace it with standard-library code. Follow reviewer_feedback when present.",
         '{"code":"python source","test_code":"python source"}',
     ),
 }

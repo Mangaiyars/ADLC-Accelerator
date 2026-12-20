@@ -40,3 +40,7 @@ test("Claims demo persists local audit entries and states its prototype security
     assert.ok(claims.includes(phrase), phrase);
   }
 });
+
+test("UI names each agent, highlights progress, collapses files, and offers repair", () => {
+  for (const phrase of ["Business Analyst agent", "Product Manager agent", "Solution Architect agent", "Scrum Master agent", "Developer + QA Engineer agents", "Fixer agent", "IN PROGRESS", "Collapse", "Close file", "Repair & retest"]) assert.ok(page.includes(phrase), phrase);
+});

@@ -11,7 +11,7 @@ Turns a plain-language statement of intent into specs, work items, generated cod
 | Design | Architect | `specs/design.md`, grounded in your standards (`knowledge/`) via keyword search |
 | Work items | Scrum master | Epic > Stories > Tasks pushed to a tracker |
 | Construction | Developer + QA | `project/` with one Python module and one pytest file per story |
-| Verification | Fixer | Runs the tests and auto-repairs failures (up to 2 rounds) |
+| Verification | Fixer | Runs the tests and auto-repairs failures (up to 2 rounds); in the UI, **Repair & retest** starts another 2 rounds |
 | Governance | n/a | `audit.jsonl` (every agent call and approval), `graph.json`, `TRACEABILITY.md` |
 
 ## Choices

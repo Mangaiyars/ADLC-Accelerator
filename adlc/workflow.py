@@ -79,6 +79,7 @@ class Workflow:
         feedback = None
         for attempt in range(MAX_REVISIONS + 1):
             p = dict(payload, **({"reviewer_feedback": feedback} if feedback else {}))
+            self._emit("agent_started", stage=stage, role=role)
             out = AGENTS[role].run(self.cfg.llm, p, context)
             self._audit("agent_call", stage=stage, role=role, llm=self.cfg.llm.name, attempt=attempt)
             summary = render(out)
@@ -147,6 +148,7 @@ class Workflow:
             g.add_node(s["id"], "story", title=s["title"])
             g.add_edge(s["req"], "refined_into", s["id"])
         (self.root / "specs" / "stories.md").write_text("\n".join(md), encoding="utf-8")
+        (self.root / "specs" / "stories.json").write_text(json.dumps(stories, indent=2), encoding="utf-8")
 
         # INCEPTION 3: design, grounded by RAG over standards
         query = cfg.intent + " " + " ".join(r["title"] for r in reqs)
@@ -178,6 +180,7 @@ class Workflow:
             raise ValueError(f"Work-item tasks reference unknown stories: {bad}")
         if len(plan_ids) != len(set(plan_ids)) or set(plan_ids) & story_ids:
             raise ValueError("Work-item epic and task IDs must be unique and distinct from story IDs")
+        self._emit("agent_started", stage="work-items", role="tracker")
         try:
             refs = self._push_work_items(plan, stories)
         except Exception as exc:
@@ -201,7 +204,9 @@ class Workflow:
                 shutil.rmtree(project)
             scaffold(project, slugify(cfg.name, "-"), self.package)
             built = {}
-            for s in stories:
+            for n, s in enumerate(stories, 1):
+                at = {"stage": "construction", "story": s["id"], "number": n, "total": len(stories)}
+                self._emit("agent_started", role="developer", **at)
                 dev_payload = {"story": s, "package": self.package}
                 if feedback:
                     dev_payload["reviewer_feedback"] = feedback
@@ -217,6 +222,7 @@ class Workflow:
                 qa_payload = {"story": s, "module": module, "package": self.package, "code": dev["code"]}
                 if feedback:
                     qa_payload["reviewer_feedback"] = feedback
+                self._emit("agent_started", role="qa", **at)
                 qa = AGENTS["qa"].run(cfg.llm, qa_payload)
                 self._audit("agent_call", stage="construction", role="qa", story=s["id"], attempt=attempt)
                 built[s["id"]] = {"module": module, "code": dev["code"], "test": qa["test_code"], "story": s}
@@ -262,6 +268,28 @@ class Workflow:
         passed, output = self._verify(project, built, g)
         self._emit("stage_result", stage="verification", output={"tests_passed": passed, "test_output": output})
 
+        return self._finish(passed, output, refs)
+
+    def repair(self, stories: list[dict], feedback: str = "", refs: dict | None = None) -> Result:
+        """Retest a finished run's project from disk and give the fixer another bounded set of attempts."""
+        self.graph = g = KnowledgeGraph.load(self.root / "graph.json")
+        project = self.root / "project"
+        built: dict[str, dict] = {}
+        for s in stories:
+            code = next(g.nodes[d] for src, rel, d in g.edges if src == s["id"] and rel == "realized_by")
+            path = Path(code["path"])  # src/<package>/<module>.py
+            self.package = path.parent.name
+            built[s["id"]] = {"module": path.stem, "story": s,
+                              "code": (project / path).read_text(encoding="utf-8"),
+                              "test": (project / "tests" / f"test_{path.stem}.py").read_text(encoding="utf-8")}
+        self._audit("repair_requested", feedback=feedback)
+        self._emit("stage_started", stage="verification")
+        passed, output = self._verify(project, built, g, feedback)
+        self._emit("stage_result", stage="verification", output={"tests_passed": passed, "test_output": output})
+        return self._finish(passed, output, refs or {})
+
+    def _finish(self, passed: bool, output: str, refs: dict) -> Result:
+        g = self.graph
         g.save(self.root / "graph.json")
         (self.root / "TRACEABILITY.md").write_text(g.to_markdown(), encoding="utf-8")
         result = Result(self.root, passed, output, g.coverage(), refs)
@@ -282,7 +310,7 @@ class Workflow:
             return False, f"TIMEOUT: {target} did not finish in 120s (infinite loop or blocking call in generated code?)"
         return proc.returncode == 0, (proc.stdout + proc.stderr)[-3000:]
 
-    def _verify(self, project: Path, built: dict, g: KnowledgeGraph) -> tuple[bool, str]:
+    def _verify(self, project: Path, built: dict, g: KnowledgeGraph, feedback: str = "") -> tuple[bool, str]:
         if importlib.util.find_spec("pytest") is None:
             self._audit("verify", passed=False, reason="pytest missing")
             return False, (
@@ -292,6 +320,7 @@ class Workflow:
             )
         results: dict[str, tuple[bool, str]] = {}
         for attempt in range(MAX_REPAIRS + 1):
+            self._emit("agent_started", stage="verification", role="test_runner")
             results = {sid: self._pytest(project, f"tests/test_{b['module']}.py") for sid, b in built.items()}
             failing = [sid for sid, (ok, _) in results.items() if not ok]
             self._audit("verify", attempt=attempt, passed=not failing, failing=failing)
@@ -302,9 +331,11 @@ class Workflow:
                 break
             for sid in failing:
                 b = built[sid]
+                self._emit("agent_started", stage="verification", role="fixer", story=sid)
                 fix = AGENTS["fixer"].run(self.cfg.llm, {
                     "story": b["story"], "module": b["module"], "package": self.package,
                     "code": b["code"], "test_code": b["test"], "test_output": results[sid][1],
+                    **({"reviewer_feedback": feedback} if feedback else {}),
                 })
                 b["code"], b["test"] = fix["code"], fix["test_code"]
                 self._write_story(project, b)
